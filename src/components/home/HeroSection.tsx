@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { ArrowRight, Sparkles } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { Button } from "../ui/button";
 
 export const HeroSection = ({
@@ -21,7 +21,6 @@ export const HeroSection = ({
 
       <div className="container relative z-10 mx-auto max-w-3xl px-4 text-center">
         <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-border bg-muted/60 px-3 py-1 text-xs font-medium text-muted-foreground">
-          <Sparkles className="h-3.5 w-3.5 text-primary" />
           <span>Nền tảng học tập &amp; kiểm tra trực tuyến</span>
         </div>
 

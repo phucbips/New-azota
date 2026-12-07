@@ -139,7 +139,7 @@ export const SmartAssignmentBuilderPage: React.FC = () => {
       {/* TOP BAR */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-4">
         <div className="flex items-center gap-3">
-          <Button variant="outline" size="icon" onClick={() => navigate(-1)}>
+          <Button variant="outline" size="icon" onClick={() => navigate(-1)} aria-label="Quay lại">
             <ChevronLeft className="h-4 w-4" />
           </Button>
           <div>
@@ -161,10 +161,11 @@ export const SmartAssignmentBuilderPage: React.FC = () => {
       {/* EXAM CONFIG BAR */}
       <div className="grid grid-cols-1 gap-4 rounded-xl border border-border bg-card p-4 md:grid-cols-12">
         <div className="space-y-1 md:col-span-4">
-          <label className="text-xs font-medium text-foreground">
+          <label htmlFor="exam-title" className="text-xs font-medium text-foreground">
             Tên đề thi <span className="text-destructive">*</span>
           </label>
           <Input
+            id="exam-title"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="VD: Đề kiểm tra giữa kỳ 1 Toán 12..."
@@ -172,8 +173,9 @@ export const SmartAssignmentBuilderPage: React.FC = () => {
         </div>
 
         <div className="space-y-1 md:col-span-3">
-          <label className="text-xs font-medium text-foreground">Ghi chú / Mô tả</label>
+          <label htmlFor="exam-description" className="text-xs font-medium text-foreground">Ghi chú / Mô tả</label>
           <Input
+            id="exam-description"
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             placeholder="Hướng dẫn làm bài..."
@@ -181,11 +183,12 @@ export const SmartAssignmentBuilderPage: React.FC = () => {
         </div>
 
         <div className="space-y-1 md:col-span-2">
-          <label className="flex items-center gap-1 text-xs font-medium text-foreground">
+          <label htmlFor="exam-duration" className="flex items-center gap-1 text-xs font-medium text-foreground">
             <Clock className="h-3.5 w-3.5 text-muted-foreground" />
             Thời gian (phút)
           </label>
           <Input
+            id="exam-duration"
             type="number"
             min={1}
             value={durationMin}

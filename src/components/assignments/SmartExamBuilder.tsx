@@ -11,7 +11,7 @@ import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import {
   Upload,
-  Wand2,
+  Cpu,
   Plus,
   Trash2,
   CheckCircle2,
@@ -360,6 +360,7 @@ ${rawText}`;
         <textarea
           value={rawText}
           onChange={(e) => handleRawTextChange(e.target.value)}
+          aria-label="Nội dung đề thi thô (dán từ Word hoặc gõ chuẩn Azota)"
           placeholder={SAMPLE_AZOTA_EXAM_TEXT}
           className="min-h-[300px] w-full flex-1 resize-y rounded-lg border border-input bg-background p-3 font-mono text-xs leading-relaxed text-foreground focus:border-ring focus:outline-none focus:ring-[3px] focus:ring-ring/15"
         />
@@ -382,7 +383,7 @@ ${rawText}`;
             disabled={isParsing || !rawText.trim()}
             className="w-full"
           >
-            <Wand2 />
+            <Cpu />
             Nhận diện văn bản tự do bằng AI Gemini
           </Button>
         </div>
@@ -582,8 +583,9 @@ ${rawText}`;
                         onChange={(e) =>
                           updateQuestion(qIndex, { ...q, section: e.target.value || undefined })
                         }
+                        aria-label="Tên phần"
                         placeholder="Phần (VD: PHẦN I. Trắc nghiệm...)"
-                        className="w-full border-none bg-transparent p-0 text-xs font-medium text-muted-foreground placeholder:text-muted-foreground/50 focus:outline-none"
+                        className="w-full border-none bg-transparent text-xs font-medium text-muted-foreground placeholder:text-muted-foreground/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 rounded px-1 -mx-1"
                       />
                     </div>
 
@@ -592,8 +594,9 @@ ${rawText}`;
                       value={q.text}
                       onChange={(e) => updateQuestion(qIndex, { ...q, text: e.target.value })}
                       rows={2}
+                      aria-label={`Nội dung câu hỏi ${qIndex + 1}`}
                       placeholder="Nội dung câu hỏi..."
-                      className="mb-3 w-full resize-y rounded-lg border border-input bg-card p-2.5 text-sm text-foreground focus:border-ring focus:outline-none"
+                      className="mb-3 w-full resize-y rounded-lg border border-input bg-card p-2.5 text-sm text-foreground focus:border-ring focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
                     />
 
                     {/* A. MULTIPLE CHOICE / CHECKBOX OPTIONS (4+ OPTIONS) */}
@@ -646,12 +649,14 @@ ${rawText}`;
                                     correctAnswers: newCorrect,
                                   });
                                 }}
-                                className="flex-1 bg-transparent text-sm text-foreground focus:outline-none"
+                                aria-label={`Phương án ${String.fromCharCode(65 + oIndex)}`}
+                                className="flex-1 bg-transparent text-sm text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 rounded px-1 -mx-1"
                                 placeholder={`Nhập phương án ${String.fromCharCode(65 + oIndex)}...`}
                               />
                               {mcOpts.length > 4 && (
                                 <button
                                   type="button"
+                                  aria-label={`Xóa phương án ${String.fromCharCode(65 + oIndex)}`}
                                   onClick={() => {
                                     const nextOpts = mcOpts.filter((_, idx) => idx !== oIndex);
                                     const nextCorrect = q.correctAnswers.filter((c) => c !== opt);
@@ -706,7 +711,8 @@ ${rawText}`;
                                 nextSubs[sIdx] = { ...sub, text: e.target.value };
                                 updateQuestion(qIndex, { ...q, subQuestions: nextSubs });
                               }}
-                              className="flex-1 bg-transparent text-sm text-foreground focus:outline-none"
+                              aria-label={`Nội dung ý ${sub.label}`}
+                              className="flex-1 bg-transparent text-sm text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 rounded px-1 -mx-1"
                               placeholder={`Nội dung ý ${sub.label})...`}
                             />
                             <button

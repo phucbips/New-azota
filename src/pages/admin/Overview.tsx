@@ -99,10 +99,10 @@ export const AdminOverview: React.FC = () => {
           </h1>
           <span className="text-muted-foreground/30">•</span>
           <div className="flex items-center gap-1.5 text-xs">
-            <span className="relative flex h-2 w-2">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-success/80 opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-2 w-2 bg-success"></span>
-            </span>
+            <span
+              aria-hidden="true"
+              className="inline-flex rounded-full h-2 w-2 bg-success"
+            />
             <span className="text-success font-medium">
               {onlineUsers} {t('analytics.online')}
             </span>
@@ -131,6 +131,7 @@ export const AdminOverview: React.FC = () => {
           {activeTab === 'overview' && (
             <>
               <select
+                aria-label="Khoảng thời gian thống kê"
                 value={timeRange}
                 onChange={(e) => setTimeRange(Number(e.target.value))}
                 className="h-9 px-3 bg-background border border-border rounded-lg text-xs font-medium focus:ring-2 focus:ring-primary/20"
@@ -142,7 +143,11 @@ export const AdminOverview: React.FC = () => {
 
               <Popover.Root>
                 <Popover.Trigger asChild>
-                  <button className="h-9 px-3 bg-background border border-border hover:bg-accent hover:text-accent-foreground rounded-lg transition-colors flex items-center gap-1.5 group">
+                  <button
+                    type="button"
+                    aria-label="Tùy chỉnh hiển thị widget"
+                    className="h-9 px-3 bg-background border border-border hover:bg-accent hover:text-accent-foreground rounded-lg transition-colors flex items-center gap-1.5 group"
+                  >
                     <Layout className="w-4 h-4 text-muted-foreground group-hover:text-foreground transition-colors" />
                     <span className="hidden sm:inline text-xs font-semibold">
                       Tùy chỉnh
@@ -151,7 +156,7 @@ export const AdminOverview: React.FC = () => {
                 </Popover.Trigger>
                 <Popover.Portal>
                   <Popover.Content
-                    className="z-50 min-w-[200px] bg-popover rounded-md border border-border p-3 animate-in fade-in zoom-in-95 duration-200"
+                    className="z-50 min-w-[200px] bg-popover rounded-md border border-border p-3 animate-in fade-in zoom-in-95 duration-200 motion-reduce:animate-none"
                     sideOffset={5}
                   >
                     <h4 className="font-medium text-xs text-foreground mb-2">
@@ -161,6 +166,7 @@ export const AdminOverview: React.FC = () => {
                       {widgets.map((widget) => (
                         <button
                           key={widget.id}
+                          type="button"
                           onClick={() => toggleWidget(widget.id)}
                           className="flex items-center gap-2 w-full px-2 py-1.5 text-xs rounded-sm hover:bg-muted transition-colors text-left"
                         >
@@ -190,12 +196,14 @@ export const AdminOverview: React.FC = () => {
       </div>
 
       {activeTab === 'overview' && (
-        <div className="space-y-6 animate-in fade-in duration-200">
+        <div className="space-y-6 animate-in fade-in duration-200 motion-reduce:animate-none">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             {isVisible('visitors') && (
-              <div
+              <button
+                type="button"
                 onClick={() => setActiveMetric('visitors')}
-                className="cursor-pointer transition-transform"
+                aria-pressed={activeMetric === 'visitors'}
+                className="w-full text-left cursor-pointer rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
               >
                 <AnalyticsStatCard
                   label={t('analytics.visitors')}
@@ -205,12 +213,14 @@ export const AdminOverview: React.FC = () => {
                     activeMetric === 'visitors' ? 'border-2 border-primary' : ''
                   }
                 />
-              </div>
+              </button>
             )}
             {isVisible('page_views') && (
-              <div
+              <button
+                type="button"
                 onClick={() => setActiveMetric('page_views')}
-                className="cursor-pointer transition-transform"
+                aria-pressed={activeMetric === 'page_views'}
+                className="w-full text-left cursor-pointer rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
               >
                 <AnalyticsStatCard
                   label={t('analytics.page_views')}
@@ -220,7 +230,7 @@ export const AdminOverview: React.FC = () => {
                     activeMetric === 'page_views' ? 'border-2 border-primary' : ''
                   }
                 />
-              </div>
+              </button>
             )}
             {isVisible('total_users') && (
               <div>

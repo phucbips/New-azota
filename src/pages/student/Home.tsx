@@ -2,7 +2,7 @@ import React, { useEffect, useState, useMemo } from 'react';
 import { useAuth } from '../../hooks/useAuth';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { StatCard } from '../../components/ui/StatCard';
-import { BookOpen, GraduationCap, FileText, ArrowRight, Clock, Sparkles } from 'lucide-react';
+import { BookOpen, GraduationCap, FileText, ArrowRight, Clock } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { StudentSupportWidget } from '../../components/student/StudentSupportWidget';
 import { AnnouncementFeed } from '../../components/student/AnnouncementFeed';
@@ -99,8 +99,8 @@ export const StudentHome: React.FC = () => {
       <div className="bg-primary text-primary-foreground rounded-xl p-6 relative overflow-hidden shadow-sm">
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
-            <div className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider bg-primary-foreground/15 px-2.5 py-1 rounded-full mb-2">
-              <Sparkles className="w-3.5 h-3.5" /> Góc học tập Khối {user?.grade || '--'}
+            <div className="inline-flex items-center text-xs font-medium bg-primary-foreground/15 px-2.5 py-1 rounded-full mb-2">
+              Góc học tập Khối {user?.grade || '--'}
             </div>
             <h3 className="text-xl font-semibold mb-1">
               Sẵn sàng bứt phá điểm số hôm nay?
@@ -114,14 +114,14 @@ export const StudentHome: React.FC = () => {
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             <Link
               to="/student/assignments"
-              className="inline-flex items-center gap-2 bg-background text-primary px-5 py-2.5 rounded-lg font-semibold text-sm hover:bg-background/90 transition-colors shadow-sm"
+              className="inline-flex items-center gap-2 bg-background text-primary px-5 py-2.5 rounded-lg font-semibold text-sm hover:bg-background/90 transition-colors shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
             >
               <BookOpen className="w-4 h-4" />
               Vào làm bài tập
             </Link>
             <Link
               to="/student/courses"
-              className="inline-flex items-center gap-2 bg-primary-foreground/15 text-primary-foreground border border-primary-foreground/25 px-4 py-2.5 rounded-lg font-semibold text-sm hover:bg-primary-foreground/25 transition-colors"
+              className="inline-flex items-center gap-2 bg-primary-foreground/15 text-primary-foreground border border-primary-foreground/25 px-4 py-2.5 rounded-lg font-semibold text-sm hover:bg-primary-foreground/25 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
             >
               Xem khóa học
             </Link>
@@ -158,7 +158,7 @@ export const StudentHome: React.FC = () => {
               <Link
                 key={a.id}
                 to={`/student/assignments?assignmentId=${a.id}`}
-                className="group p-4 rounded-xl border border-border bg-background hover:border-primary/40 hover:shadow-sm transition-all flex flex-col justify-between gap-3"
+                className="group p-4 rounded-xl border border-border bg-background hover:border-primary/40 hover:shadow-sm transition-colors flex flex-col justify-between gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
               >
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-2">
