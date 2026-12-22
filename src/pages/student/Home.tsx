@@ -1,58 +1,17 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useMemo } from 'react';
 import { useAuth } from '../../hooks/useAuth';
+import { useStudentData } from '../../contexts/StudentDataContext';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { StatCard } from '../../components/ui/StatCard';
 import { BookOpen, GraduationCap, FileText, ArrowRight, Clock } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { StudentSupportWidget } from '../../components/student/StudentSupportWidget';
 import { AnnouncementFeed } from '../../components/student/AnnouncementFeed';
-import { courseService, Course } from '../../services/course.service';
-import { orderService, Order } from '../../services/order.service';
-import { assignmentService } from '../../services/assignment.service';
-import { Assignment } from '../../types';
 import { formatDate, safeString } from '../../lib/formatters';
 
 export const StudentHome: React.FC = () => {
   const { user } = useAuth();
-  const [courses, setCourses] = useState<Course[]>([]);
-  const [orders, setOrders] = useState<Order[]>([]);
-  const [allAssignments, setAllAssignments] = useState<Assignment[]>([]);
-
-  useEffect(() => {
-    if (!user?.uid) return;
-    const unsubCourses = courseService.subscribeToCourses(setCourses);
-    const unsubOrders = orderService.subscribeToUserOrders(user.uid, setOrders);
-    const unsubAssignments = assignmentService.subscribeToAllAssignments(setAllAssignments);
-    return () => {
-      unsubCourses();
-      unsubOrders();
-      unsubAssignments();
-    };
-  }, [user?.uid]);
-
-  const ownedCourses = useMemo(() => {
-    if (!user) return [];
-    const enrolledSet = new Set<string>(user.enrolledCourses || []);
-    orders
-      .filter((o) => o.status === 'paid' || o.status === 'pay_later')
-      .forEach((o) => {
-        if (o.courseId) enrolledSet.add(o.courseId);
-        if (Array.isArray(o.items)) {
-          o.items.forEach((i) => {
-            if (i.courseId) enrolledSet.add(i.courseId);
-          });
-        }
-      });
-    return courses.filter((c) => enrolledSet.has(c.id));
-  }, [user, courses, orders]);
-
-  const studentAssignments = useMemo(() => {
-    const allowedIds = new Set<string>();
-    ownedCourses.forEach((c) => {
-      (c.assignmentIds || []).forEach((id) => allowedIds.add(id));
-    });
-    return allAssignments.filter((a) => a.id && allowedIds.has(a.id));
-  }, [ownedCourses, allAssignments]);
+  const { ownedCourses, studentAssignments } = useStudentData();
 
   const recentAssignments = useMemo(() => {
     return [...studentAssignments]
@@ -67,127 +26,150 @@ export const StudentHome: React.FC = () => {
   const firstName = user?.displayName?.split(' ')[0] || 'Học sinh';
 
   return (
-    <div className="space-y-6 relative min-h-[80vh]">
+    <div className="relative min-h-[80vh] space-y-6">
       <PageHeader
         title={`Xin chào, ${firstName}!`}
-        description="Theo dõi tiến độ học tập, khóa học đã đăng ký và thông báo mới nhất."
+        description="Theo dõi tiến độ học tập, khóa học đã đăng ký và bắt đầu luyện đề ngay."
       />
 
-      {/* Real Student Metrics */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <StatCard
-          title="Khối lớp hiện tại"
-          value={user?.grade ? `Khối ${user.grade}` : 'Chưa chọn'}
-          icon={<GraduationCap className="w-5 h-5 text-primary" />}
-          trend="Đang theo học"
-        />
-        <StatCard
-          title="Khóa học đã sở hữu"
-          value={`${ownedCourses.length} khóa`}
-          icon={<BookOpen className="w-5 h-5 text-success" />}
-          trend={ownedCourses.length > 0 ? 'Đã kích hoạt' : 'Khám phá khóa học mới'}
-        />
-        <StatCard
-          title="Bài tập của tôi"
-          value={`${studentAssignments.length} bài`}
-          icon={<FileText className="w-5 h-5 text-primary" />}
-          trend="Sẵn sàng luyện tập"
-        />
-      </div>
-
-      {/* Clean Minimal Call-to-Action Banner */}
-      <div className="bg-primary text-primary-foreground rounded-xl p-6 relative overflow-hidden shadow-sm">
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div>
-            <div className="inline-flex items-center text-xs font-medium bg-primary-foreground/15 px-2.5 py-1 rounded-full mb-2">
-              Góc học tập Khối {user?.grade || '--'}
-            </div>
-            <h3 className="text-xl font-semibold mb-1">
-              Sẵn sàng bứt phá điểm số hôm nay?
-            </h3>
-            <p className="text-primary-foreground/85 text-sm max-w-xl">
-              {studentAssignments.length > 0
-                ? `Bạn đang có ${studentAssignments.length} bài tập và đề luyện thuộc ${ownedCourses.length} khóa học. Hãy chọn môn học để bắt đầu làm bài ngay.`
-                : 'Đăng ký các khóa học chất lượng hoặc liên hệ giáo viên để nhận lộ trình bài tập phù hợp nhất.'}
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <Link
-              to="/student/assignments"
-              className="inline-flex items-center gap-2 bg-background text-primary px-5 py-2.5 rounded-lg font-semibold text-sm hover:bg-background/90 transition-colors shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-            >
-              <BookOpen className="w-4 h-4" />
-              Vào làm bài tập
-            </Link>
-            <Link
-              to="/student/courses"
-              className="inline-flex items-center gap-2 bg-primary-foreground/15 text-primary-foreground border border-primary-foreground/25 px-4 py-2.5 rounded-lg font-semibold text-sm hover:bg-primary-foreground/25 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-            >
-              Xem khóa học
-            </Link>
-          </div>
-        </div>
-        <div className="absolute right-0 bottom-0 opacity-10 translate-x-1/4 translate-y-1/4 pointer-events-none">
-          <GraduationCap className="w-56 h-56" />
-        </div>
-      </div>
-
-      {/* Quick Access: Recent Assignments */}
-      {recentAssignments.length > 0 && (
-        <div className="bg-card border border-border rounded-xl p-5 shadow-sm">
-          <div className="flex items-center justify-between mb-4">
+      {/* Task-First Section: Immediate 1-thumb reach to newest assignments on mobile & PC */}
+      {recentAssignments.length > 0 ? (
+        <section className="rounded-xl border border-border bg-card p-4 sm:p-5 shadow-xs">
+          <div className="mb-4 flex items-center justify-between gap-3">
             <div>
-              <h3 className="text-base font-semibold text-foreground">
-                Bài tập mới nhất của bạn
-              </h3>
+              <h2 className="text-base font-semibold text-foreground">
+                Bài tập làm ngay
+              </h2>
               <p className="text-xs text-muted-foreground">
-                Bấm vào bài tập bất kỳ để vào học ngay lập tức
+                Chọn đề mới nhất để bắt đầu luyện tập
               </p>
             </div>
             <Link
               to="/student/assignments"
-              className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
+              className="inline-flex min-h-9 items-center gap-1 rounded-lg px-2.5 text-xs font-semibold text-primary transition-colors hover:bg-primary/10"
             >
               Xem tất cả ({studentAssignments.length})
-              <ArrowRight className="w-3.5 h-3.5" />
+              <ArrowRight className="h-3.5 w-3.5" />
             </Link>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-3">
             {recentAssignments.map((a) => (
               <Link
                 key={a.id}
                 to={`/student/assignments?assignmentId=${a.id}`}
-                className="group p-4 rounded-xl border border-border bg-background hover:border-primary/40 hover:shadow-sm transition-colors flex flex-col justify-between gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                className="group flex flex-col justify-between gap-3 rounded-xl border border-border bg-background p-4 transition-colors hover:border-primary/40"
               >
                 <div>
-                  <div className="flex items-center justify-between gap-2 mb-2">
-                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-primary/10 text-primary uppercase">
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <span className="rounded-md bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary">
                       {a.subject || 'Chung'}
                     </span>
-                    <span className="text-[11px] text-muted-foreground flex items-center gap-1">
-                      <Clock className="w-3 h-3" />
+                    <span className="flex items-center gap-1 text-[11px] text-muted-foreground tabular-nums">
+                      <Clock className="h-3 w-3" />
                       {formatDate(a.createdAt)}
                     </span>
                   </div>
-                  <h4 className="font-semibold text-sm text-foreground group-hover:text-primary transition-colors line-clamp-2">
+                  <h3 className="line-clamp-2 text-sm font-semibold text-foreground transition-colors group-hover:text-primary">
                     {safeString(a.title)}
-                  </h4>
+                  </h3>
                   {a.topic && (
-                    <p className="text-xs text-muted-foreground mt-1 line-clamp-1">
+                    <p className="mt-1 line-clamp-1 text-xs text-muted-foreground">
                       {safeString(a.topic)}
                     </p>
                   )}
                 </div>
 
-                <div className="flex items-center justify-between pt-2 border-t border-border/60 text-xs font-semibold text-primary">
-                  <span>Khối {a.gradeLevel}</span>
-                  <span className="inline-flex items-center gap-1 group-hover:translate-x-0.5 transition-transform">
-                    Làm bài ngay <ArrowRight className="w-3.5 h-3.5" />
+                <div className="flex items-center justify-between border-t border-border/60 pt-2.5 text-xs font-semibold text-primary">
+                  <span className="text-muted-foreground font-medium">Khối {a.gradeLevel}</span>
+                  <span className="inline-flex items-center gap-1">
+                    Làm bài ngay <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
                   </span>
                 </div>
               </Link>
             ))}
+          </div>
+        </section>
+      ) : (
+        <section className="relative overflow-hidden rounded-xl bg-primary p-5 sm:p-6 text-primary-foreground shadow-xs">
+          <div className="relative z-10 flex flex-col justify-between gap-4 md:flex-row md:items-center">
+            <div>
+              <div className="mb-2 inline-flex items-center rounded-full bg-primary-foreground/15 px-2.5 py-1 text-xs font-medium">
+                Góc học tập Khối {user?.grade || '--'}
+              </div>
+              <h2 className="mb-1 text-lg sm:text-xl font-semibold">
+                Sẵn sàng bắt đầu lộ trình học tập?
+              </h2>
+              <p className="max-w-xl text-sm text-primary-foreground/85">
+                Khám phá các khóa học phù hợp với khối lớp của bạn để mở khóa hệ thống bài tập và đề luyện trực tuyến.
+              </p>
+            </div>
+            <div className="flex shrink-0 flex-wrap items-center gap-2.5">
+              <Link
+                to="/student/courses"
+                className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-background px-5 py-2.5 text-sm font-semibold text-primary shadow-xs transition-colors hover:bg-background/90"
+              >
+                <BookOpen className="h-4 w-4" />
+                Khám phá khóa học
+              </Link>
+              <Link
+                to="/student/assignments"
+                className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-primary-foreground/25 bg-primary-foreground/15 px-4 py-2.5 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary-foreground/25"
+              >
+                Vào mục Bài tập
+              </Link>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Real Student Metrics */}
+      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3 sm:gap-4">
+        <StatCard
+          title="Khối lớp hiện tại"
+          value={user?.grade ? `Khối ${user.grade}` : 'Chưa chọn'}
+          icon={<GraduationCap className="h-5 w-5 text-primary" />}
+          trend="Đang theo học"
+        />
+        <StatCard
+          title="Khóa học đã sở hữu"
+          value={`${ownedCourses.length} khóa`}
+          icon={<BookOpen className="h-5 w-5 text-success" />}
+          trend={ownedCourses.length > 0 ? 'Đã kích hoạt' : 'Khám phá khóa học mới'}
+        />
+        <StatCard
+          title="Bài tập của tôi"
+          value={`${studentAssignments.length} bài`}
+          icon={<FileText className="h-5 w-5 text-primary" />}
+          trend="Sẵn sàng luyện tập"
+        />
+      </div>
+
+      {/* Secondary Quick Navigation Bar when student already has assignments */}
+      {recentAssignments.length > 0 && (
+        <div className="flex flex-col justify-between gap-3 rounded-xl border border-border bg-card p-4 sm:flex-row sm:items-center">
+          <div className="text-sm">
+            <span className="font-semibold text-foreground">
+              Góc học tập Khối {user?.grade || '--'}:
+            </span>{' '}
+            <span className="text-muted-foreground">
+              Bạn đang có {studentAssignments.length} bài tập thuộc {ownedCourses.length} khóa học đã kích hoạt.
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <Link
+              to="/student/assignments"
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              Vào làm bài tập
+            </Link>
+            <Link
+              to="/student/courses"
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-border bg-background px-3.5 py-2 text-xs font-semibold text-foreground transition-colors hover:bg-muted"
+            >
+              Xem khóa học
+            </Link>
           </div>
         </div>
       )}

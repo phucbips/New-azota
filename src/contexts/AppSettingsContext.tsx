@@ -1,8 +1,8 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
-import { AppSettings, appSettingsService } from '../services/appSettings.service';
+import React, { createContext, useContext, useEffect, useState, useCallback, useMemo } from 'react';
+import { AppSettings, appSettingsService, getCachedAppSettings } from '../services/appSettings.service';
 
 interface AppSettingsContextType {
-  settings: AppSettings | null;
+  settings: AppSettings;
   loading: boolean;
   updateSettings: (newSettings: Partial<AppSettings>) => Promise<void>;
 }
@@ -10,12 +10,11 @@ interface AppSettingsContextType {
 const AppSettingsContext = createContext<AppSettingsContextType | undefined>(undefined);
 
 export const AppSettingsProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [settings, setSettings] = useState<AppSettings | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  // Render immediately from cached settings / DEFAULT_SETTINGS for 0ms first paint
+  const [settings, setSettings] = useState<AppSettings>(() => getCachedAppSettings());
+  const [loading, setLoading] = useState<boolean>(false);
 
   useEffect(() => {
-    setLoading(true);
-    // Subscribe to real-time app settings updates
     const unsubscribe = appSettingsService.subscribeToSettings((updatedSettings) => {
       setSettings(updatedSettings);
       setLoading(false);
@@ -24,12 +23,17 @@ export const AppSettingsProvider: React.FC<{ children: React.ReactNode }> = ({ c
     return () => unsubscribe();
   }, []);
 
-  const updateSettings = async (newSettings: Partial<AppSettings>) => {
+  const updateSettings = useCallback(async (newSettings: Partial<AppSettings>) => {
     await appSettingsService.updateSettings(newSettings);
-  };
+  }, []);
+
+  const value = useMemo(
+    () => ({ settings, loading, updateSettings }),
+    [settings, loading, updateSettings]
+  );
 
   return (
-    <AppSettingsContext.Provider value={{ settings, loading, updateSettings }}>
+    <AppSettingsContext.Provider value={value}>
       {children}
     </AppSettingsContext.Provider>
   );

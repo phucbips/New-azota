@@ -1,5 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap');
-
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -127,7 +125,8 @@
     background: hsl(var(--primary) / 0.18);
   }
   :focus-visible {
-    outline: none;
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
   }
 }
 
@@ -157,10 +156,27 @@
   scrollbar-width: none;
 }
 
-/* Subtle scrollbars */
-* {
-  scrollbar-width: thin;
-  scrollbar-color: hsl(var(--border)) transparent;
+/* Subtle scrollbars on desktop pointers */
+@media (pointer: fine) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: hsl(var(--border)) transparent;
+  }
+}
+
+/* Rendering & Safe-area Utilities */
+.content-auto {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 280px;
+}
+
+.content-auto-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 64px;
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 /* Loader Styles */

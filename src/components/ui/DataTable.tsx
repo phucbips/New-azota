@@ -68,7 +68,7 @@ export function DataTable<TData, TValue>({
     <div className="w-full space-y-4 relative">
       {/* Floating Bulk Action Bar */}
       {Object.keys(rowSelection).length > 0 && (
-        <div className="absolute top-0 left-0 right-0 z-10 mx-auto w-full max-w-2xl -translate-y-2 animate-in slide-in-from-top-4 fade-in duration-200">
+        <div className="absolute top-0 left-0 right-0 z-10 mx-auto w-full max-w-2xl -translate-y-2 animate-in slide-in-from-top-4 fade-in duration-200 motion-reduce:animate-none">
             <div className="bg-primary text-primary-foreground rounded-full shadow-md px-6 py-3 flex items-center justify-between gap-4">
                 <div className="flex items-center gap-3">
                     <div className="bg-background/20 px-2 py-0.5 rounded text-sm font-semibold">
@@ -107,22 +107,24 @@ export function DataTable<TData, TValue>({
       )}
 
       {searchColumn && (
-        <div className="flex items-center py-4 bg-card px-4 border border-border rounded-xl">
-            <Search className="w-5 h-5 text-muted-foreground mr-2" />
+        <div className="flex items-center py-2.5 bg-card px-4 border border-border rounded-xl focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/15">
+          <Search className="w-4 h-4 text-muted-foreground mr-2.5 shrink-0" />
           <input
+            type="search"
+            aria-label={searchPlaceholder}
             placeholder={searchPlaceholder}
             value={(table.getColumn(searchColumn)?.getFilterValue() as string) ?? ""}
             onChange={(event) =>
               table.getColumn(searchColumn)?.setFilterValue(event.target.value)
             }
-            className="max-w-sm w-full bg-transparent border-none outline-none text-foreground placeholder-muted-foreground"
+            className="max-w-sm w-full bg-transparent border-none text-base md:text-sm text-foreground placeholder:text-muted-foreground/70 focus-visible:outline-none focus-visible:ring-0"
           />
         </div>
       )}
 
-      <div className="rounded-xl border border-border bg-card overflow-hidden">
+      <div className="rounded-xl border border-border bg-card overflow-x-auto">
         <table className="w-full text-sm text-left">
-            <thead className="bg-muted/50 border-b border-border uppercase text-muted-foreground font-semibold">
+            <thead className="bg-muted/50 border-b border-border text-xs text-muted-foreground font-semibold">
                 {table.getHeaderGroups().map((headerGroup) => (
                 <tr key={headerGroup.id}>
                     {headerGroup.headers.map((header) => {
@@ -146,7 +148,7 @@ export function DataTable<TData, TValue>({
                     <tr
                     key={row.id}
                     data-state={row.getIsSelected() && "selected"}
-                    className="hover:bg-muted/30 transition-colors group data-[state=selected]:bg-primary/5"
+                    className="content-auto-row hover:bg-muted/30 transition-colors group data-[state=selected]:bg-primary/5"
                     >
                     {row.getVisibleCells().map((cell) => (
                         <td key={cell.id} className="px-6 py-4 align-middle">
@@ -176,14 +178,18 @@ export function DataTable<TData, TValue>({
         </div>
         <div className="flex items-center space-x-2">
           <button
-            className="p-2 border border-input rounded-md hover:bg-muted disabled:opacity-50"
+            type="button"
+            aria-label="Trang trước"
+            className="p-2 border border-input rounded-md hover:bg-muted disabled:opacity-50 transition-colors"
             onClick={() => table.previousPage()}
             disabled={!table.getCanPreviousPage()}
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
           <button
-            className="p-2 border border-input rounded-md hover:bg-muted disabled:opacity-50"
+            type="button"
+            aria-label="Trang sau"
+            className="p-2 border border-input rounded-md hover:bg-muted disabled:opacity-50 transition-colors"
             onClick={() => table.nextPage()}
             disabled={!table.getCanNextPage()}
           >

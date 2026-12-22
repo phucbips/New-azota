@@ -113,8 +113,9 @@ export const StatsTab: React.FC = () => {
         {(['7d', '30d', '90d', 'all'] as const).map((p) => (
           <button
             key={p}
+            type="button"
             onClick={() => setPeriod(p)}
-            className={`rounded-lg px-4 py-1.5 text-xs font-semibold transition-all ${
+            className={`rounded-lg px-4 py-1.5 text-xs font-semibold transition-colors ${
               period === p
                 ? 'bg-primary text-primary-foreground'
                 : 'bg-muted text-muted-foreground hover:bg-muted/80'

@@ -1,7 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, Suspense } from 'react';
 import { AnalyticsStatCard } from '../../components/analytics/AnalyticsStatCard';
-import { AnalyticsChart } from '../../components/analytics/AnalyticsChart';
-import { AnalyticsTabs } from '../../components/analytics/AnalyticsTabs';
 import { analyticsService } from '../../services/analytics.service';
 import { userService } from '../../services/user.service';
 import { useTranslation } from 'react-i18next';
@@ -9,8 +7,21 @@ import { Layout, CheckSquare, Square } from 'lucide-react';
 import { useDashboardConfig } from '../../contexts/DashboardConfigContext';
 import * as Popover from '@radix-ui/react-popover';
 import { Tabs, TabsList, TabsTrigger } from '../../components/ui/tabs';
-import { FinanceTab } from '../../components/admin/FinanceTab';
-import { StatsTab } from '../../components/admin/StatsTab';
+import { lazyWithRetry } from '../../lib/lazyWithRetry';
+import { Skeleton } from '../../components/shared/Skeleton';
+
+const AnalyticsChart = lazyWithRetry(() =>
+  import('../../components/analytics/AnalyticsChart').then((m) => ({ default: m.AnalyticsChart }))
+);
+const AnalyticsTabs = lazyWithRetry(() =>
+  import('../../components/analytics/AnalyticsTabs').then((m) => ({ default: m.AnalyticsTabs }))
+);
+const FinanceTab = lazyWithRetry(() =>
+  import('../../components/admin/FinanceTab').then((m) => ({ default: m.FinanceTab }))
+);
+const StatsTab = lazyWithRetry(() =>
+  import('../../components/admin/StatsTab').then((m) => ({ default: m.StatsTab }))
+);
 
 export const AdminOverview: React.FC = () => {
   const { t } = useTranslation();
@@ -245,25 +256,37 @@ export const AdminOverview: React.FC = () => {
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {isVisible('traffic_chart') && (
               <div className="h-[400px]">
-                <AnalyticsChart data={chartData} />
+                <Suspense fallback={<Skeleton className="h-full w-full rounded-xl" />}>
+                  <AnalyticsChart data={chartData} />
+                </Suspense>
               </div>
             )}
             {isVisible('device_stats') && (
               <div className="h-[400px]">
-                <AnalyticsTabs
-                  osData={toArray(aggStats.os)}
-                  deviceData={toArray(aggStats.devices)}
-                  browserData={toArray(aggStats.browsers)}
-                  totalVisits={aggStats.total_visits}
-                />
+                <Suspense fallback={<Skeleton className="h-full w-full rounded-xl" />}>
+                  <AnalyticsTabs
+                    osData={toArray(aggStats.os)}
+                    deviceData={toArray(aggStats.devices)}
+                    browserData={toArray(aggStats.browsers)}
+                    totalVisits={aggStats.total_visits}
+                  />
+                </Suspense>
               </div>
             )}
           </div>
         </div>
       )}
 
-      {activeTab === 'finance' && <FinanceTab />}
-      {activeTab === 'stats' && <StatsTab />}
+      {activeTab === 'finance' && (
+        <Suspense fallback={<Skeleton className="h-96 w-full rounded-xl" />}>
+          <FinanceTab />
+        </Suspense>
+      )}
+      {activeTab === 'stats' && (
+        <Suspense fallback={<Skeleton className="h-96 w-full rounded-xl" />}>
+          <StatsTab />
+        </Suspense>
+      )}
     </div>
   );
 };

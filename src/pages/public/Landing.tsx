@@ -7,25 +7,20 @@ import StatsSection from '../../components/home/StatsSection';
 import TestimonialCarousel from '../../components/home/TestimonialCarousel';
 import Footer from '../../components/Footer';
 import { useAppSettings } from '../../contexts/AppSettingsContext';
-import { Loading } from '../../components/shared/Loading';
 
 export const LandingPage: React.FC = () => {
-  const { settings, loading } = useAppSettings();
-
-  if (loading || !settings) {
-      return <Loading fullScreen />;
-  }
+  const { settings } = useAppSettings();
 
   return (
     <div className="min-h-screen bg-background">
       <Navbar />
       <main>
         {settings.homepage.showHero && (
-            <HeroSection
-                title={settings.homepage.heroTitle}
-                subtitle={settings.homepage.heroSubtitle}
-                backgroundUrl={settings.homepage.heroBackgroundUrl}
-            />
+          <HeroSection
+            title={settings.homepage.heroTitle}
+            subtitle={settings.homepage.heroSubtitle}
+            backgroundUrl={settings.homepage.heroBackgroundUrl}
+          />
         )}
         {settings.homepage.showCourses && <MenuSection />}
         {settings.homepage.showStats && <StatsSection stats={settings.homepage.stats} />}

@@ -1,7 +1,8 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useCart } from '../../contexts/CartContext';
-import { orderService, Order, getOrderCourseIds, hasPayOSAttempt } from '../../services/order.service';
+import { orderService, Order, getOrderCourseIds } from '../../services/order.service';
 import { useAuth } from '../../hooks/useAuth';
+import { useStudentData } from '../../contexts/StudentDataContext';
 import { useNavigate } from 'react-router-dom';
 import { BookOpen, ShoppingCart, Clock, CheckCircle, Loader2, CreditCard, Banknote } from 'lucide-react';
 import { toast } from 'sonner';
@@ -10,48 +11,19 @@ export const CartOrders: React.FC = () => {
     const { user } = useAuth();
     const navigate = useNavigate();
     const { cartItems, removeFromCart } = useCart();
+    const { orders, ordersLoading: loading } = useStudentData();
 
     const [activeTab, setActiveTab] = useState<'cart' | 'pending' | 'paid'>('cart');
-    const [orders, setOrders] = useState<Order[]>([]);
-    const [loading, setLoading] = useState(true);
 
     // Cart specific state
     const [selectedItems, setSelectedItems] = useState<string[]>([]);
     const [paymentMethod, setPaymentMethod] = useState<'bank_transfer' | 'cash'>('bank_transfer');
     const [isCheckingOut, setIsCheckingOut] = useState(false);
-    const verifiedRef = useRef<Set<string>>(new Set());
 
     useEffect(() => {
         // By default, select all items in cart
         setSelectedItems(cartItems.map(item => item.id));
     }, [cartItems]);
-
-    useEffect(() => {
-        let unsub = () => {};
-        if (user?.uid) {
-            unsub = orderService.subscribeToUserOrders(user.uid, (data) => {
-                setOrders(data);
-                setLoading(false);
-            });
-        }
-        return () => unsub();
-    }, [user]);
-
-    // Tự động đối chiếu với cổng PayOS (chỉ đơn đã từng tạo QR, mỗi đơn 1 lần / phiên)
-    useEffect(() => {
-        if (!user?.uid || orders.length === 0) return;
-
-        const unpaid = orders.filter(o =>
-            (o.status === 'pending' || o.status === 'pay_later') &&
-            Number(o.amount || 0) > 0 &&
-            hasPayOSAttempt(o) &&
-            !verifiedRef.current.has(o.id)
-        );
-        unpaid.forEach(ord => {
-            verifiedRef.current.add(ord.id);
-            orderService.verifyOrderWithPayOS(ord).catch(() => {});
-        });
-    }, [user?.uid, orders]);
 
     // Tự động bỏ khỏi giỏ các khóa học đã sở hữu
     useEffect(() => {
@@ -205,28 +177,34 @@ export const CartOrders: React.FC = () => {
     const paidOrders = orders.filter(o => o.status === 'paid');
 
     return (
-        <div className="max-w-5xl mx-auto pb-20">
-            <h1 className="text-3xl font-semibold mb-8 text-foreground">Giỏ hàng & Đơn hàng</h1>
+        <div className="max-w-5xl mx-auto pb-16">
+            <h1 className="text-2xl sm:text-3xl font-semibold mb-6 text-foreground tracking-tight">Giỏ hàng & Đơn hàng</h1>
 
-            {/* Tabs Navigation */}
-            <div className="flex space-x-1 bg-muted/50 p-1 rounded-xl mb-8 w-fit">
+            {/* Tabs Navigation (responsive 3-col on mobile, inline on desktop) */}
+            <div className="grid grid-cols-3 sm:inline-flex gap-1 bg-muted/60 p-1 rounded-xl mb-6 sm:mb-8 w-full sm:w-fit">
                 <button
+                    type="button"
                     onClick={() => setActiveTab('cart')}
-                    className={`flex items-center gap-2 px-6 py-2.5 rounded-lg font-semibold transition-all ${activeTab === 'cart' ? 'bg-background shadow-sm text-primary' : 'text-muted-foreground hover:text-foreground'}`}
+                    className={`flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-5 py-2.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors ${activeTab === 'cart' ? 'bg-background shadow-xs text-primary' : 'text-muted-foreground hover:text-foreground'}`}
                 >
-                    <ShoppingCart className="w-5 h-5" /> Giỏ hàng ({cartItems.length})
+                    <ShoppingCart className="w-4 h-4 shrink-0" />
+                    <span className="truncate">Giỏ ({cartItems.length})</span>
                 </button>
                 <button
+                    type="button"
                     onClick={() => setActiveTab('pending')}
-                    className={`flex items-center gap-2 px-6 py-2.5 rounded-lg font-semibold transition-all ${activeTab === 'pending' ? 'bg-background shadow-sm text-warning' : 'text-muted-foreground hover:text-foreground'}`}
+                    className={`flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-5 py-2.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors ${activeTab === 'pending' ? 'bg-background shadow-xs text-warning' : 'text-muted-foreground hover:text-foreground'}`}
                 >
-                    <Clock className="w-5 h-5" /> Chờ thanh toán ({pendingOrders.length})
+                    <Clock className="w-4 h-4 shrink-0" />
+                    <span className="truncate">Chờ TT ({pendingOrders.length})</span>
                 </button>
                 <button
+                    type="button"
                     onClick={() => setActiveTab('paid')}
-                    className={`flex items-center gap-2 px-6 py-2.5 rounded-lg font-semibold transition-all ${activeTab === 'paid' ? 'bg-background shadow-sm text-success' : 'text-muted-foreground hover:text-foreground'}`}
+                    className={`flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-5 py-2.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors ${activeTab === 'paid' ? 'bg-background shadow-xs text-success' : 'text-muted-foreground hover:text-foreground'}`}
                 >
-                    <CheckCircle className="w-5 h-5" /> Lịch sử đã mua ({paidOrders.length})
+                    <CheckCircle className="w-4 h-4 shrink-0" />
+                    <span className="truncate">Đã mua ({paidOrders.length})</span>
                 </button>
             </div>
 
@@ -246,25 +224,35 @@ export const CartOrders: React.FC = () => {
                                 <div className="p-4 border-b border-border bg-muted/20 flex items-center gap-3">
                                     <input
                                         type="checkbox"
+                                        aria-label="Chọn tất cả khóa học trong giỏ"
                                         checked={selectedItems.length === cartItems.length && cartItems.length > 0}
                                         onChange={handleSelectAll}
                                         className="w-5 h-5 rounded border-border text-primary focus:ring-primary"
                                     />
-                                    <span className="font-semibold">Chọn tất cả ({cartItems.length} khóa)</span>
+                                    <span className="font-semibold text-sm sm:text-base">Chọn tất cả ({cartItems.length} khóa)</span>
                                 </div>
                                 <div className="divide-y divide-border">
                                     {cartItems.map((item) => (
-                                        <div key={item.id} className="p-4 flex items-center gap-4 hover:bg-muted/50 transition-colors">
+                                        <div key={item.id} className="p-4 flex items-center gap-3.5 sm:gap-4 hover:bg-muted/50 transition-colors">
                                             <input
                                                 type="checkbox"
+                                                aria-label={`Chọn khóa học ${item.title}`}
                                                 checked={selectedItems.includes(item.id)}
                                                 onChange={() => handleSelectItem(item.id)}
-                                                className="w-5 h-5 rounded border-border text-primary focus:ring-primary"
+                                                className="w-5 h-5 shrink-0 rounded border-border text-primary focus:ring-primary"
                                             />
                                             {item.imageUrl ? (
-                                                <img src={item.imageUrl} className="w-20 h-20 rounded-lg object-cover bg-muted" />
+                                                <img
+                                                    src={item.imageUrl}
+                                                    alt={item.title}
+                                                    width={80}
+                                                    height={80}
+                                                    loading="lazy"
+                                                    decoding="async"
+                                                    className="w-16 h-16 sm:w-20 sm:h-20 shrink-0 rounded-lg object-cover bg-muted"
+                                                />
                                             ) : (
-                                                <div className="w-20 h-20 rounded-lg bg-muted flex items-center justify-center"><BookOpen className="w-6 h-6 text-muted-foreground/50" /></div>
+                                                <div className="w-16 h-16 sm:w-20 sm:h-20 shrink-0 rounded-lg bg-muted flex items-center justify-center"><BookOpen className="w-6 h-6 text-muted-foreground/50" /></div>
                                             )}
                                             <div className="flex-1">
                                                 <h4 className="font-semibold text-foreground line-clamp-1">{item.title}</h4>
@@ -292,7 +280,7 @@ export const CartOrders: React.FC = () => {
                                 <h3 className="font-semibold text-lg mb-4">Phương thức thanh toán</h3>
                                 <div className="space-y-3">
                                     <label
-                                        className={`flex items-center justify-between p-4 rounded-xl border-2 cursor-pointer transition-all ${paymentMethod === 'bank_transfer' ? 'border-primary bg-primary/5' : 'border-border hover:border-primary/50'}`}
+                                        className={`flex items-center justify-between p-4 rounded-xl border-2 cursor-pointer transition-colors ${paymentMethod === 'bank_transfer' ? 'border-primary bg-primary/5' : 'border-border hover:border-primary/50'}`}
                                         onClick={() => setPaymentMethod('bank_transfer')}
                                     >
                                         <div className="flex items-center gap-3">
@@ -303,7 +291,7 @@ export const CartOrders: React.FC = () => {
                                         </div>
                                     </label>
                                     <label
-                                        className={`flex items-center justify-between p-4 rounded-xl border-2 cursor-pointer transition-all ${paymentMethod === 'cash' ? 'border-primary bg-primary/5' : 'border-border hover:border-primary/50'}`}
+                                        className={`flex items-center justify-between p-4 rounded-xl border-2 cursor-pointer transition-colors ${paymentMethod === 'cash' ? 'border-primary bg-primary/5' : 'border-border hover:border-primary/50'}`}
                                         onClick={() => setPaymentMethod('cash')}
                                     >
                                         <div className="flex items-center gap-3">
@@ -324,9 +312,10 @@ export const CartOrders: React.FC = () => {
                                     </span>
                                 </div>
                                 <button
+                                    type="button"
                                     onClick={handleCheckout}
                                     disabled={isCheckingOut || itemsToCheckout.length === 0}
-                                    className="w-full py-4 bg-primary text-primary-foreground font-semibold rounded-xl shadow-md hover:shadow-md transition-all flex items-center justify-center gap-2 disabled:opacity-50"
+                                    className="w-full py-3.5 bg-primary text-primary-foreground font-semibold rounded-lg shadow-xs hover:bg-primary/90 transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
                                 >
                                     {isCheckingOut ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Mua hàng'}
                                 </button>
@@ -372,9 +361,10 @@ export const CartOrders: React.FC = () => {
                                         Tổng: {new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(order.amount)}
                                     </div>
                                     <button
+                                        type="button"
                                         onClick={() => handleContinuePayment(order)}
                                         disabled={isCheckingOut}
-                                        className="w-full md:w-auto px-8 py-3 bg-primary text-primary-foreground font-semibold rounded-xl shadow-md hover:shadow-md transition-all flex items-center justify-center gap-2"
+                                        className="w-full md:w-auto px-6 py-2.5 bg-primary text-primary-foreground font-semibold rounded-lg shadow-xs hover:bg-primary/90 transition-colors flex items-center justify-center gap-2"
                                     >
                                         {isCheckingOut ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Thanh toán tiếp'}
                                     </button>

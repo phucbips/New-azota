@@ -61,11 +61,19 @@ export const PublicCourses: React.FC = () => {
               {courses.map((course) => (
                 <div
                   key={course.id}
-                  className="flex flex-col overflow-hidden rounded-xl border border-border bg-card transition-colors hover:border-foreground/20"
+                  className="content-auto flex flex-col overflow-hidden rounded-xl border border-border bg-card transition-colors hover:border-foreground/20"
                 >
                   <div className="relative aspect-[16/10] w-full overflow-hidden border-b border-border bg-muted">
                     {course.imageUrl ? (
-                      <img src={course.imageUrl} alt={course.title} className="h-full w-full object-cover" />
+                      <img
+                        src={course.imageUrl}
+                        alt={course.title}
+                        width={640}
+                        height={400}
+                        loading="lazy"
+                        decoding="async"
+                        className="h-full w-full object-cover"
+                      />
                     ) : (
                       <div className="flex h-full w-full items-center justify-center text-muted-foreground">
                         <BookOpen className="h-10 w-10 opacity-30" />

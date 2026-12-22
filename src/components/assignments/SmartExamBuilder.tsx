@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, startTransition } from 'react';
 import { CognitiveLevel, Question, QuestionType, TrueFalseStatement } from '../../types';
 import {
   extractAzotaTextFromDocx,
@@ -48,6 +48,15 @@ export const SmartExamBuilder: React.FC<SmartExamBuilderProps> = ({
   const [showSyntaxHelp, setShowSyntaxHelp] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const isInternalChangeRef = useRef(false);
+  const parseDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (parseDebounceRef.current) {
+        clearTimeout(parseDebounceRef.current);
+      }
+    };
+  }, []);
 
   // Populate rawText if existing questions are loaded asynchronously from Firestore
   useEffect(() => {
@@ -67,16 +76,40 @@ export const SmartExamBuilder: React.FC<SmartExamBuilderProps> = ({
     setRawText(serializeQuestionsToAzotaText(nextQuestions));
   };
 
-  // Live sync: when user edits the Left Text Panel -> immediately update Right Preview Panel
-  const handleRawTextChange = (nextText: string) => {
-    setRawText(nextText);
+  const flushRawTextParse = (textToParse: string) => {
+    if (parseDebounceRef.current) {
+      clearTimeout(parseDebounceRef.current);
+      parseDebounceRef.current = null;
+    }
     isInternalChangeRef.current = true;
-    if (!nextText.trim()) {
+    if (!textToParse.trim()) {
       onChange([]);
       return;
     }
-    const parsed = parseAzotaText(nextText);
-    onChange(parsed);
+    const parsed = parseAzotaText(textToParse);
+    startTransition(() => {
+      onChange(parsed);
+    });
+  };
+
+  // Live sync: keep textarea typing 60fps instant and debounce regex parsing to right panel
+  const handleRawTextChange = (nextText: string) => {
+    setRawText(nextText);
+    if (parseDebounceRef.current) {
+      clearTimeout(parseDebounceRef.current);
+    }
+    parseDebounceRef.current = setTimeout(() => {
+      parseDebounceRef.current = null;
+      isInternalChangeRef.current = true;
+      if (!nextText.trim()) {
+        onChange([]);
+        return;
+      }
+      const parsed = parseAzotaText(nextText);
+      startTransition(() => {
+        onChange(parsed);
+      });
+    }, 160);
   };
 
   // ==========================================
@@ -360,9 +393,10 @@ ${rawText}`;
         <textarea
           value={rawText}
           onChange={(e) => handleRawTextChange(e.target.value)}
+          onBlur={(e) => flushRawTextParse(e.target.value)}
           aria-label="Nội dung đề thi thô (dán từ Word hoặc gõ chuẩn Azota)"
           placeholder={SAMPLE_AZOTA_EXAM_TEXT}
-          className="min-h-[300px] w-full flex-1 resize-y rounded-lg border border-input bg-background p-3 font-mono text-xs leading-relaxed text-foreground focus:border-ring focus:outline-none focus:ring-[3px] focus:ring-ring/15"
+          className="min-h-[300px] w-full flex-1 resize-y rounded-lg border border-input bg-background p-3 font-mono text-base sm:text-xs leading-relaxed text-foreground focus:border-ring focus:outline-none focus:ring-[3px] focus:ring-ring/15"
         />
 
         <div className="flex flex-col gap-2">
@@ -390,7 +424,7 @@ ${rawText}`;
       </div>
 
       {/* RIGHT PANEL: EDITOR & STUDENT PREVIEW */}
-      <div className="flex w-full flex-col overflow-hidden rounded-xl border border-border bg-card lg:w-[62%]">
+      <div className="flex w-full flex-col overflow-hidden rounded-xl border border-border bg-background lg:w-[62%]">
         {/* Toolbar */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-3.5">
           <div className="inline-flex rounded-lg bg-muted p-1">

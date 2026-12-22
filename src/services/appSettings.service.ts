@@ -30,7 +30,7 @@ export interface AppSettings {
   };
 }
 
-const DEFAULT_SETTINGS: AppSettings = {
+export const DEFAULT_SETTINGS: AppSettings = {
   contact: {
     hotline: '1900 xxxx',
     email: 'support@example.com',
@@ -66,6 +66,39 @@ const DEFAULT_SETTINGS: AppSettings = {
 
 const SETTINGS_DOC_ID = 'general';
 const SETTINGS_COLLECTION = 'app_settings';
+const SETTINGS_CACHE_KEY = 'azota_app_settings_cache_v1';
+
+export function getCachedAppSettings(): AppSettings {
+  if (typeof window === 'undefined') return DEFAULT_SETTINGS;
+  try {
+    const raw = localStorage.getItem(SETTINGS_CACHE_KEY);
+    if (!raw) return DEFAULT_SETTINGS;
+    const parsed = JSON.parse(raw);
+    return {
+      ...DEFAULT_SETTINGS,
+      ...parsed,
+      contact: { ...DEFAULT_SETTINGS.contact, ...(parsed?.contact || {}) },
+      features: { ...DEFAULT_SETTINGS.features, ...(parsed?.features || {}) },
+      homepage: { ...DEFAULT_SETTINGS.homepage, ...(parsed?.homepage || {}) },
+    };
+  } catch {
+    return DEFAULT_SETTINGS;
+  }
+}
+
+function saveCachedAppSettings(settings: AppSettings): void {
+  if (typeof window === 'undefined') return;
+  try {
+    // Never cache sensitive integration keys in localStorage
+    const safeCopy: AppSettings = {
+      ...settings,
+      integrations: { payosClientId: '', payosApiKey: '', payosChecksumKey: '' },
+    };
+    localStorage.setItem(SETTINGS_CACHE_KEY, JSON.stringify(safeCopy));
+  } catch {
+    // Ignore storage quota / private mode errors
+  }
+}
 
 class AppSettingsService {
   /**
@@ -111,13 +144,17 @@ class AppSettingsService {
       docRef,
       (docSnap) => {
         if (docSnap.exists()) {
-          callback({ ...DEFAULT_SETTINGS, ...docSnap.data() } as AppSettings);
+          const next = { ...DEFAULT_SETTINGS, ...docSnap.data() } as AppSettings;
+          saveCachedAppSettings(next);
+          callback(next);
         } else {
+          saveCachedAppSettings(DEFAULT_SETTINGS);
           callback(DEFAULT_SETTINGS);
         }
       },
       (error) => {
         console.error('Error subscribing to app settings:', error);
+        callback(getCachedAppSettings());
       }
     );
   }

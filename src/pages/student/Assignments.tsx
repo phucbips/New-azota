@@ -1,9 +1,7 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useDeferredValue, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
-import { assignmentService } from '../../services/assignment.service';
-import { Course, courseService } from '../../services/course.service';
-import { Order, orderService } from '../../services/order.service';
+import { useStudentData } from '../../contexts/StudentDataContext';
 import { Assignment } from '../../types';
 import {
   BookOpen,
@@ -20,6 +18,7 @@ import {
   GraduationCap,
   X,
   ArrowUpDown,
+  FileText,
 } from 'lucide-react';
 import { formatDate, safeString } from '../../lib/formatters';
 import { StudentSupportWidget } from '../../components/student/StudentSupportWidget';
@@ -28,20 +27,23 @@ import { Skeleton } from '../../components/shared/Skeleton';
 
 export const StudentAssignments: React.FC = () => {
   const { user } = useAuth();
+  const {
+    ownedCourses: activeEnrolledCourses,
+    studentAssignments: assignments,
+    coursesLoading,
+    assignmentsLoading,
+  } = useStudentData();
+
   const [searchParams, setSearchParams] = useSearchParams();
   const urlSearchQuery = searchParams.get('q') || '';
   const urlCourseId = searchParams.get('courseId') || 'all';
   const urlAssignmentId = searchParams.get('assignmentId') || '';
 
-  const [allAssignments, setAllAssignments] = useState<Assignment[]>([]);
-  const [courses, setCourses] = useState<Course[]>([]);
-  const [userOrders, setUserOrders] = useState<Order[]>([]);
   const [selectedAssignment, setSelectedAssignment] = useState<Assignment | null>(null);
-  const [isFetchingAssignments, setIsFetchingAssignments] = useState(true);
-  const [isFetchingCourses, setIsFetchingCourses] = useState(true);
 
   // Filter States
   const [localSearch, setLocalSearch] = useState(urlSearchQuery);
+  const deferredSearch = useDeferredValue(localSearch);
   const [selectedCourseId, setSelectedCourseId] = useState<string>(urlCourseId);
   const [selectedSubject, setSelectedSubject] = useState<string>('all');
   const [selectedGrade, setSelectedGrade] = useState<'all' | '10' | '11' | '12'>('all');
@@ -49,7 +51,7 @@ export const StudentAssignments: React.FC = () => {
 
   // Sync URL query params if changed externally
   useEffect(() => {
-    if (urlSearchQuery) setLocalSearch(urlSearchQuery);
+    setLocalSearch(urlSearchQuery);
   }, [urlSearchQuery]);
 
   useEffect(() => {
@@ -61,8 +63,6 @@ export const StudentAssignments: React.FC = () => {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const fullscreenContainerRef = React.useRef<HTMLDivElement>(null);
 
-  // Chế độ rạp (Theater mode) trên PC: khung bài tập phủ kín vùng nội dung giống YouTube.
-  // Ghi nhớ lựa chọn của học viên; mặc định BẬT.
   const [theaterMode, setTheaterMode] = useState<boolean>(() => {
     try {
       return localStorage.getItem('assignment_theater_mode') !== '0';
@@ -98,7 +98,6 @@ export const StudentAssignments: React.FC = () => {
     });
   };
 
-  // Sync state if user presses ESC to exit fullscreen
   useEffect(() => {
     const onFullscreenChange = () => {
       if (!document.fullscreenElement) {
@@ -109,75 +108,35 @@ export const StudentAssignments: React.FC = () => {
     return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
   }, []);
 
+  const isLoading = assignmentsLoading || coursesLoading;
+
+  // Two-way sync between ?assignmentId=... and selectedAssignment so mobile Back gesture works naturally
   useEffect(() => {
-    if (!user) {
-      setIsFetchingCourses(false);
-      return;
-    }
-    const unsubCourses = courseService.subscribeToCourses((data) => {
-      setCourses(data);
-      setIsFetchingCourses(false);
-    });
-    const unsubOrders = orderService.subscribeToUserOrders(user.uid, (data) => {
-      setUserOrders(data);
-    });
-    return () => {
-      unsubCourses();
-      unsubOrders();
-    };
-  }, [user]);
-
-  useEffect(() => {
-    if (!user) {
-      setIsFetchingAssignments(false);
-      return;
-    }
-    const unsubAssignments = assignmentService.subscribeToAllAssignments((data) => {
-      setAllAssignments(data);
-      setIsFetchingAssignments(false);
-    });
-    return () => unsubAssignments();
-  }, [user]);
-
-  const isLoading = isFetchingAssignments || isFetchingCourses;
-
-  // Danh sách các khóa học mà học sinh đang sở hữu
-  const activeEnrolledCourses = useMemo(() => {
-    if (!user) return [];
-    const enrolledSet = new Set<string>(user.enrolledCourses || []);
-    userOrders
-      .filter((o) => o.status === 'paid' || o.status === 'pay_later')
-      .forEach((o) => {
-        if (o.courseId) enrolledSet.add(o.courseId);
-        if (Array.isArray(o.items)) {
-          o.items.forEach((i) => {
-            if (i.courseId) enrolledSet.add(i.courseId);
-          });
-        }
-      });
-    return courses.filter((c) => enrolledSet.has(c.id));
-  }, [user, courses, userOrders]);
-
-  // Danh sách toàn bộ bài tập thuộc các khóa học đã sở hữu
-  const assignments = useMemo(() => {
-    const allowedAssignmentIds = new Set<string>();
-    activeEnrolledCourses.forEach((c) => {
-      if (c.assignmentIds) {
-        c.assignmentIds.forEach((id) => allowedAssignmentIds.add(id));
+    if (!urlAssignmentId) {
+      if (selectedAssignment) {
+        setSelectedAssignment(null);
       }
-    });
-    return allAssignments.filter((a) => a.id && allowedAssignmentIds.has(a.id));
-  }, [activeEnrolledCourses, allAssignments]);
-
-  // Nếu URL có ?assignmentId=... thì tự động mở bài tập đó
-  useEffect(() => {
-    if (urlAssignmentId && assignments.length > 0 && !selectedAssignment) {
+      return;
+    }
+    if (assignments.length > 0 && selectedAssignment?.id !== urlAssignmentId) {
       const target = assignments.find((a) => a.id === urlAssignmentId);
       if (target) {
         setSelectedAssignment(target);
       }
     }
   }, [urlAssignmentId, assignments, selectedAssignment]);
+
+  const handleOpenAssignment = useCallback(
+    (assignment: Assignment) => {
+      setSelectedAssignment(assignment);
+      if (assignment.id) {
+        const next = new URLSearchParams(searchParams);
+        next.set('assignmentId', assignment.id);
+        setSearchParams(next);
+      }
+    },
+    [searchParams, setSearchParams]
+  );
 
   // Bài tập sau khi lọc theo Khóa học đang chọn (để tính số lượng cho Môn & Khối)
   const courseScopedAssignments = useMemo(() => {
@@ -210,23 +169,20 @@ export const StudentAssignments: React.FC = () => {
     return counts;
   }, [courseScopedAssignments]);
 
-  // Kết quả bài tập sau khi áp dụng toàn bộ bộ lọc & sắp xếp
+  // Kết quả bài tập sau khi áp dụng toàn bộ bộ lọc & sắp xếp (dùng deferredSearch để gõ không khựng)
   const filteredAndSortedAssignments = useMemo(() => {
-    const q = localSearch.toLowerCase().trim();
+    const q = deferredSearch.toLowerCase().trim();
 
     const list = courseScopedAssignments.filter((assignment) => {
-      // 1. Lọc theo Môn học
       if (selectedSubject !== 'all') {
         const subj = (assignment.subject || 'Chung').trim();
         if (subj !== selectedSubject) return false;
       }
 
-      // 2. Lọc theo Khối lớp
       if (selectedGrade !== 'all') {
         if (String(assignment.gradeLevel || '').trim() !== selectedGrade) return false;
       }
 
-      // 3. Lọc theo từ khóa tìm kiếm
       if (q) {
         const haystack = [
           assignment.title,
@@ -243,7 +199,6 @@ export const StudentAssignments: React.FC = () => {
       return true;
     });
 
-    // Sắp xếp
     return [...list].sort((a, b) => {
       if (sortOrder === 'title') {
         return safeString(a.title).localeCompare(safeString(b.title), 'vi');
@@ -256,7 +211,7 @@ export const StudentAssignments: React.FC = () => {
     courseScopedAssignments,
     selectedSubject,
     selectedGrade,
-    localSearch,
+    deferredSearch,
     sortOrder,
   ]);
 
@@ -373,9 +328,7 @@ ${embed}
       if (!el) return;
       const reqFs = el.requestFullscreen || el.webkitRequestFullscreen;
       if (typeof reqFs === 'function') {
-        Promise.resolve(reqFs.call(el)).catch(() => {
-          // On iOS Safari where Fullscreen API is unavailable on div, CSS fixed overlay remains active
-        });
+        Promise.resolve(reqFs.call(el)).catch(() => {});
       }
     };
 
@@ -391,27 +344,28 @@ ${embed}
     };
 
     const toolbarBtn =
-      'inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:text-primary hover:border-primary/40 transition-colors';
+      'inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:text-primary hover:border-primary/40 transition-colors';
 
-    // Lưu ý: giữ nguyên cấu trúc cây phần tử khi bật/tắt chế độ rạp (chỉ đổi className)
-    // để iframe KHÔNG bị tải lại -> học viên không bị mất bài đang làm.
     return (
       <>
         {!theaterActive && (
-          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
             <button
+              type="button"
               onClick={handleBackToList}
-              className="flex items-center gap-2 text-muted-foreground hover:text-primary font-medium transition-colors text-sm"
+              className="inline-flex min-h-10 items-center gap-2 rounded-lg px-2 -ml-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >
-              <ArrowLeft className="w-4 h-4" />
-              Quay lại danh sách • {subjectTitle} (Khối {targetGrade}) {topic ? `• ${topic}` : ''}
+              <ArrowLeft className="h-4 w-4 shrink-0" />
+              <span className="truncate">
+                Quay lại • {subjectTitle} (Khối {targetGrade}) {topic ? `• ${topic}` : ''}
+              </span>
             </button>
           </div>
         )}
 
         {!theaterActive && (
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-4 md:mb-5">
-            <h1 className="text-2xl md:text-3xl font-semibold text-foreground tracking-tight">
+          <div className="mb-4 flex flex-col justify-between gap-3 md:mb-5 md:flex-row md:items-end">
+            <h1 className="text-xl font-semibold tracking-tight text-foreground sm:text-2xl md:text-3xl">
               {title}
             </h1>
           </div>
@@ -420,35 +374,37 @@ ${embed}
         <div
           className={
             theaterActive
-              ? 'fixed inset-x-0 bottom-0 top-14 lg:left-60 z-10 flex flex-col bg-background animate-in fade-in duration-200'
+              ? 'fixed inset-x-0 bottom-0 top-14 lg:left-60 z-10 flex flex-col bg-background animate-in fade-in duration-200 motion-reduce:animate-none'
               : isSmartExam
-                ? 'bg-card rounded-xl shadow-sm border border-border p-6 min-h-[600px] flex flex-col relative'
-                : 'bg-card rounded-xl shadow-sm border border-border p-4 md:p-5 min-h-[600px] md:min-h-[560px] md:h-[calc(100dvh-13rem)] flex flex-col relative'
+                ? 'relative flex min-h-[600px] flex-col rounded-xl border border-border bg-card p-3.5 sm:p-6 shadow-xs'
+                : 'relative flex h-[calc(100dvh-10.5rem)] min-h-[520px] flex-col rounded-xl border border-border bg-card p-3 sm:p-5 shadow-xs md:h-[calc(100dvh-13rem)]'
           }
         >
           {!isSmartExam && (
             <div
               className={
                 theaterActive
-                  ? 'flex items-center gap-3 h-12 shrink-0 px-4 border-b border-border bg-background'
-                  : 'flex items-center justify-end gap-2 mb-3'
+                  ? 'flex h-12 shrink-0 items-center gap-3 border-b border-border bg-background px-4'
+                  : 'mb-3 flex items-center justify-end gap-2'
               }
             >
               {theaterActive && (
                 <button
+                  type="button"
                   onClick={handleBackToList}
-                  className="p-1.5 rounded-lg text-muted-foreground hover:text-primary hover:bg-muted transition-colors"
+                  aria-label="Quay lại danh sách"
+                  className="rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-primary"
                   title="Quay lại danh sách"
                 >
-                  <ArrowLeft className="w-4 h-4" />
+                  <ArrowLeft className="h-4 w-4" />
                 </button>
               )}
               {theaterActive && (
-                <div className="min-w-0 flex-1 flex items-baseline gap-2">
+                <div className="flex min-w-0 flex-1 items-baseline gap-2">
                   <h1 className="truncate text-sm font-semibold text-foreground" title={title}>
                     {title}
                   </h1>
-                  <span className="hidden lg:inline truncate text-xs text-muted-foreground">
+                  <span className="hidden truncate text-xs text-muted-foreground lg:inline">
                     {subjectTitle} • Khối {targetGrade}
                     {topic ? ` • ${topic}` : ''}
                   </span>
@@ -456,29 +412,31 @@ ${embed}
               )}
               {isDesktop && (
                 <button
+                  type="button"
                   onClick={toggleTheaterMode}
                   className={toolbarBtn}
                   title={theaterActive ? 'Thu về khung thường' : 'Chế độ rạp (mở rộng khung bài tập)'}
                 >
                   {theaterActive ? (
                     <>
-                      <Square className="w-3.5 h-3.5" />
+                      <Square className="h-3.5 w-3.5" />
                       Khung thường
                     </>
                   ) : (
                     <>
-                      <RectangleHorizontal className="w-3.5 h-3.5" />
+                      <RectangleHorizontal className="h-3.5 w-3.5" />
                       Chế độ rạp
                     </>
                   )}
                 </button>
               )}
               <button
+                type="button"
                 onClick={handleEnterFullscreen}
                 className={toolbarBtn}
                 title="Toàn màn hình"
               >
-                <Maximize className="w-3.5 h-3.5" />
+                <Maximize className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">Toàn màn hình</span>
               </button>
             </div>
@@ -486,7 +444,7 @@ ${embed}
 
           {!theaterActive && description && description !== topic && (
             <div className="mb-4">
-              <p className="text-muted-foreground leading-relaxed">{description}</p>
+              <p className="text-sm leading-relaxed text-muted-foreground">{description}</p>
             </div>
           )}
 
@@ -505,18 +463,19 @@ ${embed}
               ref={fullscreenContainerRef}
               className={
                 isFullscreen
-                  ? 'fixed inset-0 z-[9999] h-[100dvh] w-screen bg-card overflow-hidden'
-                  : `flex-1 w-full relative overflow-hidden bg-card ${
+                  ? 'fixed inset-0 z-[9999] h-[100dvh] w-screen overflow-hidden bg-card'
+                  : `relative flex-1 w-full overflow-hidden bg-card ${
                       theaterActive ? '' : 'rounded-lg border border-border'
                     }`
               }
             >
               {isFullscreen && (
                 <button
+                  type="button"
                   onClick={handleExitFullscreen}
-                  className="absolute top-3 right-3 z-20 bg-foreground/80 hover:bg-foreground/90 text-white px-3 py-2 rounded-full shadow-md backdrop-blur-sm transition-all flex items-center gap-2 text-sm font-medium"
+                  className="absolute right-3 top-3 z-20 flex min-h-10 items-center gap-2 rounded-full bg-foreground/85 px-3.5 py-2 text-sm font-medium text-background shadow-md transition-colors hover:bg-foreground"
                 >
-                  <Minimize className="w-4 h-4" />
+                  <Minimize className="h-4 w-4" />
                   Thu nhỏ
                 </button>
               )}
@@ -524,20 +483,20 @@ ${embed}
                 <iframe
                   key={`inline-${selectedAssignment.id}`}
                   srcDoc={embed}
-                  className="w-full h-full border-none absolute inset-0"
+                  className="absolute inset-0 h-full w-full border-none"
                   title={title}
                   sandbox="allow-scripts allow-modals allow-forms allow-popups allow-same-origin"
                 />
               ) : selectedAssignment.type === 'video' ? (
-                <div className="w-full h-full flex items-center justify-center bg-black absolute inset-0">
+                <div className="absolute inset-0 flex h-full w-full items-center justify-center bg-black">
                   <iframe
                     src={selectedAssignment.embedUrl
                       .replace('watch?v=', 'embed/')
                       .replace('youtu.be/', 'youtube.com/embed/')}
                     className={
                       theaterActive || isFullscreen
-                        ? 'w-full h-full'
-                        : 'w-full h-full max-w-4xl max-h-[600px] aspect-video'
+                        ? 'h-full w-full'
+                        : 'aspect-video h-full max-h-[600px] w-full max-w-4xl'
                     }
                     title={title}
                     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
@@ -547,12 +506,12 @@ ${embed}
               ) : embed.startsWith('<iframe') ? (
                 <div
                   dangerouslySetInnerHTML={{ __html: embed }}
-                  className="w-full h-full absolute inset-0 [&>iframe]:w-full [&>iframe]:h-full [&>iframe]:border-0"
+                  className="absolute inset-0 h-full w-full [&>iframe]:h-full [&>iframe]:w-full [&>iframe]:border-0"
                 />
               ) : (
                 <iframe
                   src={embed}
-                  className="w-full h-full absolute inset-0 border-0"
+                  className="absolute inset-0 h-full w-full border-0"
                   title={title}
                   allow="fullscreen"
                   allowFullScreen
@@ -570,12 +529,12 @@ ${embed}
   // Handle Missing Grade Level
   if (!user?.grade) {
     return (
-      <div className="flex flex-col items-center justify-center h-[60vh] text-center">
-        <div className="p-4 bg-destructive/10 rounded-full mb-4">
-          <AlertCircle className="w-8 h-8 text-destructive" />
+      <div className="flex h-[60vh] flex-col items-center justify-center text-center">
+        <div className="mb-4 rounded-full bg-destructive/10 p-4">
+          <AlertCircle className="h-8 w-8 text-destructive" />
         </div>
-        <h2 className="text-xl font-semibold text-foreground mb-2">Chưa cập nhật Khối lớp</h2>
-        <p className="text-muted-foreground max-w-md">
+        <h2 className="mb-2 text-xl font-semibold text-foreground">Chưa cập nhật Khối lớp</h2>
+        <p className="max-w-md text-muted-foreground">
           Vui lòng cập nhật khối lớp của bạn trong phần Hồ sơ hoặc liên hệ Admin để tiếp tục.
         </p>
       </div>
@@ -583,14 +542,14 @@ ${embed}
   }
 
   return (
-    <div className="flex flex-col gap-6 relative">
+    <div className="relative flex flex-col gap-5 sm:gap-6">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-        <div className="flex flex-col gap-1.5">
-          <h1 className="text-3xl font-semibold text-foreground tracking-tight">
+      <div className="flex flex-col justify-between gap-2 md:flex-row md:items-end">
+        <div className="flex flex-col gap-1">
+          <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
             Bài tập của tôi
           </h1>
-          <p className="text-muted-foreground text-sm md:text-base">
+          <p className="text-sm text-muted-foreground">
             Theo dõi tiến độ và luyện tập các bài học thuộc khóa học bạn đã đăng ký.
           </p>
         </div>
@@ -598,38 +557,40 @@ ${embed}
 
       {/* Multi-dimensional Student Filter Panel */}
       {assignments.length > 0 && (
-        <div className="bg-card border border-border rounded-xl p-4 space-y-4 shadow-sm">
+        <div className="space-y-3.5 rounded-xl border border-border bg-card p-4 shadow-xs">
           {/* Row 1: Search Input + Course Selector + Sort + Reset */}
-          <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
+          <div className="flex flex-col items-stretch justify-between gap-3 lg:flex-row lg:items-center">
             <div className="relative flex-1">
-              <Search className="w-4 h-4 text-muted-foreground absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <input
-                type="text"
+                type="search"
+                aria-label="Tìm bài tập theo tên, chủ đề, môn học"
                 value={localSearch}
                 onChange={(e) => setLocalSearch(e.target.value)}
                 placeholder="Tìm bài tập theo tên, chủ đề, môn học..."
-                className="w-full pl-10 pr-9 py-2 bg-background border border-input rounded-lg text-sm text-foreground placeholder-muted-foreground focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none"
+                className="h-10 md:h-9 w-full rounded-lg border border-input bg-background pl-10 pr-9 text-base md:text-sm text-foreground placeholder:text-muted-foreground/70 transition-colors focus:border-ring focus:outline-none focus:ring-[3px] focus:ring-ring/15"
               />
               {localSearch && (
                 <button
                   type="button"
+                  aria-label="Xóa từ khóa tìm kiếm"
                   onClick={() => setLocalSearch('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-1"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-muted-foreground hover:text-foreground"
                 >
-                  <X className="w-4 h-4" />
+                  <X className="h-4 w-4" />
                 </button>
               )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5">
-              {/* Filter by Owned Course */}
+            <div className="flex flex-wrap items-center gap-2">
               {activeEnrolledCourses.length > 1 && (
-                <div className="flex items-center gap-2 bg-background border border-input rounded-lg px-3 py-1.5">
-                  <BookOpen className="w-4 h-4 text-primary shrink-0" />
+                <div className="flex h-10 md:h-9 items-center gap-2 rounded-lg border border-input bg-background px-3 focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/15">
+                  <BookOpen className="h-4 w-4 shrink-0 text-primary" />
                   <select
+                    aria-label="Lọc theo khóa học"
                     value={selectedCourseId}
                     onChange={(e) => setSelectedCourseId(e.target.value)}
-                    className="bg-transparent text-sm text-foreground font-medium outline-none cursor-pointer max-w-[220px] truncate"
+                    className="max-w-[220px] cursor-pointer truncate bg-transparent text-base md:text-sm font-medium text-foreground focus-visible:outline-none"
                   >
                     <option value="all">
                       Tất cả khóa học ({activeEnrolledCourses.length})
@@ -643,13 +604,13 @@ ${embed}
                 </div>
               )}
 
-              {/* Sort Order */}
-              <div className="flex items-center gap-1.5 bg-background border border-input rounded-lg px-3 py-1.5">
-                <ArrowUpDown className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+              <div className="flex h-10 md:h-9 items-center gap-1.5 rounded-lg border border-input bg-background px-3 focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/15">
+                <ArrowUpDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                 <select
+                  aria-label="Thứ tự sắp xếp bài tập"
                   value={sortOrder}
                   onChange={(e) => setSortOrder(e.target.value as any)}
-                  className="bg-transparent text-sm text-foreground font-medium outline-none cursor-pointer"
+                  className="cursor-pointer bg-transparent text-base md:text-sm font-medium text-foreground focus-visible:outline-none"
                 >
                   <option value="newest">Mới nhất</option>
                   <option value="oldest">Cũ nhất</option>
@@ -661,9 +622,9 @@ ${embed}
                 <button
                   type="button"
                   onClick={resetFilters}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold text-destructive bg-destructive/10 hover:bg-destructive/15 transition-colors"
+                  className="inline-flex h-10 md:h-9 items-center gap-1.5 rounded-lg bg-destructive/10 px-3 text-xs font-semibold text-destructive transition-colors hover:bg-destructive/15"
                 >
-                  <X className="w-3.5 h-3.5" />
+                  <X className="h-3.5 w-3.5" />
                   Xóa lọc
                 </button>
               )}
@@ -671,22 +632,22 @@ ${embed}
           </div>
 
           {/* Row 2: Subject Filter Pills */}
-          <div className="flex flex-wrap items-center gap-1.5 pt-3 border-t border-border/70">
-            <span className="text-xs font-semibold text-muted-foreground mr-1 flex items-center gap-1">
-              <Filter className="w-3.5 h-3.5" /> Môn học:
+          <div className="flex flex-wrap items-center gap-1.5 border-t border-border/70 pt-3">
+            <span className="mr-1 flex items-center gap-1 text-xs font-semibold text-muted-foreground">
+              <Filter className="h-3.5 w-3.5" /> Môn học:
             </span>
             <button
               type="button"
               onClick={() => setSelectedSubject('all')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+              className={`inline-flex min-h-8 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
                 selectedSubject === 'all'
-                  ? 'bg-primary text-primary-foreground shadow-sm'
-                  : 'bg-muted/50 text-muted-foreground hover:text-foreground hover:bg-muted'
+                  ? 'bg-primary text-primary-foreground'
+                  : 'bg-muted/50 text-muted-foreground hover:bg-muted hover:text-foreground'
               }`}
             >
               <span>Tất cả môn</span>
               <span
-                className={`px-1.5 py-0.2 rounded-full text-[11px] ${
+                className={`rounded-full px-1.5 text-[11px] tabular-nums ${
                   selectedSubject === 'all'
                     ? 'bg-primary-foreground/20 text-primary-foreground'
                     : 'bg-background text-muted-foreground'
@@ -703,15 +664,15 @@ ${embed}
                   key={subj}
                   type="button"
                   onClick={() => setSelectedSubject(subj)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                  className={`inline-flex min-h-8 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
                     active
-                      ? 'bg-primary text-primary-foreground shadow-sm'
-                      : 'bg-muted/50 text-muted-foreground hover:text-foreground hover:bg-muted'
+                      ? 'bg-primary text-primary-foreground'
+                      : 'bg-muted/50 text-muted-foreground hover:bg-muted hover:text-foreground'
                   }`}
                 >
                   <span>{subj}</span>
                   <span
-                    className={`px-1.5 py-0.2 rounded-full text-[11px] ${
+                    className={`rounded-full px-1.5 text-[11px] tabular-nums ${
                       active
                         ? 'bg-primary-foreground/20 text-primary-foreground'
                         : 'bg-background text-muted-foreground'
@@ -725,9 +686,9 @@ ${embed}
           </div>
 
           {/* Row 3: Grade Filter */}
-          <div className="flex flex-wrap items-center gap-1.5 pt-3 border-t border-border/70">
-            <span className="text-xs font-semibold text-muted-foreground mr-1 flex items-center gap-1">
-              <GraduationCap className="w-3.5 h-3.5" /> Khối lớp:
+          <div className="flex flex-wrap items-center gap-1.5 border-t border-border/70 pt-3">
+            <span className="mr-1 flex items-center gap-1 text-xs font-semibold text-muted-foreground">
+              <GraduationCap className="h-3.5 w-3.5" /> Khối lớp:
             </span>
             {(
               [
@@ -743,15 +704,15 @@ ${embed}
                   key={g.id}
                   type="button"
                   onClick={() => setSelectedGrade(g.id)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                  className={`inline-flex min-h-8 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
                     active
-                      ? 'bg-primary text-primary-foreground shadow-sm'
-                      : 'bg-muted/50 text-muted-foreground hover:text-foreground hover:bg-muted'
+                      ? 'bg-primary text-primary-foreground'
+                      : 'bg-muted/50 text-muted-foreground hover:bg-muted hover:text-foreground'
                   }`}
                 >
                   <span>{g.label}</span>
                   <span
-                    className={`px-1.5 py-0.2 rounded-full text-[11px] ${
+                    className={`rounded-full px-1.5 text-[11px] tabular-nums ${
                       active
                         ? 'bg-primary-foreground/20 text-primary-foreground'
                         : 'bg-background text-muted-foreground'
@@ -767,102 +728,129 @@ ${embed}
       )}
 
       {isLoading ? (
-        <div className="bg-card rounded-xl border border-border p-6 space-y-4">
+        <div className="space-y-4 rounded-xl border border-border bg-card p-6">
           <Skeleton className="h-6 w-1/3" />
-          <Skeleton className="h-40 w-full" />
-          <Skeleton className="h-40 w-full" />
+          <Skeleton className="h-36 w-full" />
+          <Skeleton className="h-36 w-full" />
         </div>
       ) : filteredAndSortedAssignments.length > 0 ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 pb-20">
-          {filteredAndSortedAssignments.map((assignment, index) => (
-            <div
+        <div className="grid grid-cols-1 gap-4 pb-12 md:grid-cols-2 lg:grid-cols-3 sm:gap-5">
+          {filteredAndSortedAssignments.map((assignment) => (
+            <article
               key={assignment.id}
-              onClick={() => setSelectedAssignment(assignment)}
-              className="group flex flex-col rounded-xl bg-card shadow-sm border border-border overflow-hidden hover:shadow-md hover:border-primary/30 transition-all duration-300 cursor-pointer"
+              className="content-auto group flex flex-col overflow-hidden rounded-xl border border-border bg-card transition-colors hover:border-primary/40"
             >
-              <div className="h-44 bg-muted relative overflow-hidden">
-                <img
-                  src={
-                    assignment.coverImageUrl ||
-                    `https://source.unsplash.com/random/800x600?education,book,${index}`
-                  }
-                  alt="Course cover"
-                  loading="lazy"
-                  className="absolute inset-0 w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-                />
-                <div className="absolute inset-0 from-black/60 to-transparent"></div>
-                <div className="absolute top-3 right-3">
-                  <span className="px-2.5 py-1 rounded-md bg-background/95 text-foreground text-xs font-semibold shadow-sm backdrop-blur-sm flex items-center gap-1">
-                    <Clock className="w-3.5 h-3.5 text-warning" />
+              {assignment.coverImageUrl ? (
+                <div className="relative h-40 overflow-hidden border-b border-border bg-muted">
+                  <img
+                    src={assignment.coverImageUrl}
+                    alt={safeString(assignment.title)}
+                    width={640}
+                    height={320}
+                    loading="lazy"
+                    decoding="async"
+                    className="h-full w-full object-cover"
+                  />
+                  <div className="absolute right-3 top-3">
+                    <span className="flex items-center gap-1 rounded-md border border-border bg-background/95 px-2.5 py-1 text-xs font-medium text-foreground tabular-nums">
+                      <Clock className="h-3.5 w-3.5 text-muted-foreground" />
+                      {formatDate(assignment.createdAt)}
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex items-center justify-between border-b border-border bg-muted/40 px-4 py-3">
+                  <div className="flex items-center gap-2">
+                    <span className="flex h-7 w-7 items-center justify-center rounded-md bg-primary/10 text-primary">
+                      <FileText className="h-3.5 w-3.5" />
+                    </span>
+                    <span className="text-xs font-semibold text-foreground">
+                      {assignment.subject || 'Chung'} · Khối {assignment.gradeLevel}
+                    </span>
+                  </div>
+                  <span className="flex items-center gap-1 text-xs text-muted-foreground tabular-nums">
+                    <Clock className="h-3 w-3" />
                     {formatDate(assignment.createdAt)}
                   </span>
                 </div>
-                <div className="absolute bottom-3 left-3">
-                  <p className="text-white text-xs font-medium bg-black/40 px-2.5 py-1 rounded backdrop-blur-md">
-                    Khối {assignment.gradeLevel}
-                  </p>
-                </div>
-              </div>
+              )}
 
-              <div className="p-5 flex flex-col gap-3 flex-1">
+              <div className="flex flex-1 flex-col gap-3 p-4 sm:p-5">
                 <div>
-                  <div className="flex items-center justify-between gap-2 mb-2">
-                    <span className="text-xs font-semibold px-2 py-0.5 rounded bg-primary/10 text-primary uppercase tracking-wide">
-                      {assignment.subject || 'Chung'}
-                    </span>
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                    {assignment.coverImageUrl ? (
+                      <span className="rounded-md bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">
+                        {assignment.subject || 'Chung'} · Khối {assignment.gradeLevel}
+                      </span>
+                    ) : null}
                     {assignment.type === 'smart_exam' && (
-                      <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-muted text-muted-foreground">
+                      <span className="rounded-md bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
                         Đề thi thông minh
                       </span>
                     )}
                   </div>
-                  <h3 className="text-lg font-semibold text-foreground leading-tight group-hover:text-primary transition-colors line-clamp-2">
-                    {safeString(assignment.title)}
-                  </h3>
-                  <p className="text-sm text-muted-foreground mt-1 line-clamp-2 font-medium">
-                    {safeString(assignment.topic)}
-                  </p>
-                  {assignment.description && (
-                    <p className="text-xs text-muted-foreground/70 mt-1 line-clamp-1">
+                  <h2 className="line-clamp-2 text-base font-semibold leading-snug text-foreground transition-colors group-hover:text-primary">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedAssignment(assignment);
+                        handleOpenAssignment(assignment);
+                      }}
+                      className="text-left focus-visible:outline-none focus-visible:underline"
+                    >
+                      {safeString(assignment.title)}
+                    </button>
+                  </h2>
+                  {assignment.topic && (
+                    <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">
+                      {safeString(assignment.topic)}
+                    </p>
+                  )}
+                  {assignment.description && assignment.description !== assignment.topic && (
+                    <p className="mt-1 line-clamp-1 text-xs text-muted-foreground/80">
                       {safeString(assignment.description)}
                     </p>
                   )}
                 </div>
 
-                <button className="w-full mt-auto pt-0 h-10 flex items-center justify-center gap-2 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90 transition-colors group-hover:shadow-md">
+                <button
+                  type="button"
+                  onClick={() => handleOpenAssignment(assignment)}
+                  className="mt-auto flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-primary text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
+                >
                   Vào làm bài
-                  <ChevronRight className="w-4 h-4" />
+                  <ChevronRight className="h-4 w-4" />
                 </button>
               </div>
-            </div>
+            </article>
           ))}
         </div>
       ) : assignments.length > 0 ? (
-        <div className="flex flex-col items-center justify-center py-16 text-center bg-card rounded-xl border border-border shadow-sm p-6">
-          <Search className="w-12 h-12 text-muted-foreground/40 mb-3" />
-          <h3 className="text-lg font-semibold text-foreground mb-1">
+        <div className="flex flex-col items-center justify-center rounded-xl border border-border bg-card p-6 py-16 text-center">
+          <Search className="mb-3 h-10 w-10 text-muted-foreground/40" />
+          <h2 className="mb-1 text-lg font-semibold text-foreground">
             Không tìm thấy bài tập phù hợp
-          </h3>
-          <p className="text-sm text-muted-foreground max-w-md mx-auto mb-4">
+          </h2>
+          <p className="mx-auto mb-4 max-w-md text-sm text-muted-foreground">
             Không có bài tập nào khớp với bộ lọc hiện tại của bạn.
           </p>
           <button
             type="button"
             onClick={resetFilters}
-            className="px-4 py-2 bg-primary text-primary-foreground text-sm font-semibold rounded-lg hover:bg-primary/90 transition-colors"
+            className="min-h-10 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
           >
             Xóa bộ lọc để xem tất cả
           </button>
         </div>
       ) : (
-        <div className="flex flex-col items-center justify-center py-20 text-center bg-card rounded-xl border border-border shadow-sm p-6">
-          <div className="bg-primary/5 rounded-full p-6 mb-6">
-            <BookOpen className="w-16 h-16 text-primary" />
+        <div className="flex flex-col items-center justify-center rounded-xl border border-border bg-card p-6 py-16 text-center">
+          <div className="mb-5 rounded-full bg-primary/10 p-5">
+            <BookOpen className="h-12 w-12 text-primary" />
           </div>
-          <h3 className="text-xl font-semibold text-foreground mb-2">Bạn chưa có bài tập nào</h3>
-          <p className="text-muted-foreground max-w-sm mx-auto mb-6">
+          <h2 className="mb-2 text-xl font-semibold text-foreground">Bạn chưa có bài tập nào</h2>
+          <p className="mx-auto max-w-sm text-sm text-muted-foreground">
             Bạn chưa được cấp quyền truy cập khóa học nào. Vui lòng đăng ký khóa học hoặc liên hệ
-            Admin để được hỗ trợ nhé.
+            Admin để được hỗ trợ.
           </p>
         </div>
       )}

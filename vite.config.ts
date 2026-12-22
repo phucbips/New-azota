@@ -4,7 +4,7 @@ import { defineConfig } from "vite"
 
 export default defineConfig({
   plugins: [
-    react(), 
+    react(),
   ],
   resolve: {
     alias: {
@@ -14,6 +14,6 @@ export default defineConfig({
   },
   build: {
     target: ['es2020', 'safari13', 'ios13'],
+    cssCodeSplit: true,
   },
 })
-

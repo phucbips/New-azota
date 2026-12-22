@@ -1,4 +1,3 @@
-import * as mammoth from 'mammoth';
 import { CognitiveLevel, Question, TrueFalseStatement } from '../types';
 
 export const SAMPLE_AZOTA_EXAM_TEXT = `PHẦN I. Câu trắc nghiệm nhiều phương án lựa chọn
@@ -87,7 +86,9 @@ function splitInlineOptions(line: string): string[] {
  * 2) Option layout tables (2x2 or 1x4 grids used in Word) AND end-of-exam answer tables
  */
 export async function extractAzotaTextFromDocx(arrayBuffer: ArrayBuffer): Promise<string> {
-  const htmlResult = await mammoth.convertToHtml(
+  const mammothModule = await import('mammoth');
+  const mammothLib: any = (mammothModule as any).default ?? mammothModule;
+  const htmlResult = await mammothLib.convertToHtml(
     { arrayBuffer },
     {
       styleMap: ['u => u'],

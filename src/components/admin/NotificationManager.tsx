@@ -68,20 +68,22 @@ export const NotificationManager: React.FC = () => {
       <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-                <label className="block text-sm font-medium text-muted-foreground mb-1">Tiêu đề</label>
+                <label htmlFor="notif-title" className="block text-sm font-medium text-muted-foreground mb-1">Tiêu đề</label>
                 <input
+                    id="notif-title"
                     {...register('title')}
-                    className="w-full px-3 py-2 border border-input rounded-lg bg-background text-foreground focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none"
+                    className="w-full px-3 py-2 text-base md:text-sm border border-input rounded-lg bg-background text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/15 focus-visible:border-ring focus-visible:outline-none"
                     placeholder="VD: Thông báo bảo trì..."
                 />
                 {errors.title && <p className="text-xs text-destructive mt-1">{errors.title.message}</p>}
             </div>
 
             <div>
-                <label className="block text-sm font-medium text-muted-foreground mb-1">Loại thông báo</label>
+                <label htmlFor="notif-type" className="block text-sm font-medium text-muted-foreground mb-1">Loại thông báo</label>
                 <select
+                    id="notif-type"
                     {...register('type')}
-                    className="w-full px-3 py-2 border border-input rounded-lg bg-background text-foreground outline-none"
+                    className="w-full px-3 py-2 text-base md:text-sm border border-input rounded-lg bg-background text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/15 focus-visible:border-ring focus-visible:outline-none"
                 >
                     <option value="info">Thông tin (Xanh dương)</option>
                     <option value="warning">Cảnh báo (Cam)</option>
@@ -91,11 +93,12 @@ export const NotificationManager: React.FC = () => {
         </div>
 
         <div>
-            <label className="block text-sm font-medium text-muted-foreground mb-1">Nội dung</label>
+            <label htmlFor="notif-message" className="block text-sm font-medium text-muted-foreground mb-1">Nội dung</label>
             <textarea
+                id="notif-message"
                 {...register('message')}
                 rows={3}
-                className="w-full px-3 py-2 border border-input rounded-lg bg-background text-foreground focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none"
+                className="w-full px-3 py-2 text-base md:text-sm border border-input rounded-lg bg-background text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/15 focus-visible:border-ring focus-visible:outline-none"
                 placeholder="Nhập nội dung thông báo..."
             />
             {errors.message && <p className="text-xs text-destructive mt-1">{errors.message.message}</p>}
@@ -103,10 +106,11 @@ export const NotificationManager: React.FC = () => {
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-                <label className="block text-sm font-medium text-muted-foreground mb-1">Đối tượng nhận</label>
+                <label htmlFor="notif-audience" className="block text-sm font-medium text-muted-foreground mb-1">Đối tượng nhận</label>
                 <select
+                    id="notif-audience"
                     {...register('targetAudience')}
-                    className="w-full px-3 py-2 border border-input rounded-lg bg-background text-foreground outline-none"
+                    className="w-full px-3 py-2 text-base md:text-sm border border-input rounded-lg bg-background text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/15 focus-visible:border-ring focus-visible:outline-none"
                 >
                     <option value="all">Tất cả người dùng</option>
                     <option value="student">Học sinh</option>
@@ -117,10 +121,11 @@ export const NotificationManager: React.FC = () => {
 
             {targetAudience === 'specific' && (
                 <div>
-                    <label className="block text-sm font-medium text-muted-foreground mb-1">User ID</label>
+                    <label htmlFor="notif-receiver" className="block text-sm font-medium text-muted-foreground mb-1">User ID</label>
                     <input
+                        id="notif-receiver"
                         {...register('receiverId')}
-                        className="w-full px-3 py-2 border border-input rounded-lg bg-background text-foreground focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none"
+                        className="w-full px-3 py-2 text-base md:text-sm border border-input rounded-lg bg-background text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/15 focus-visible:border-ring focus-visible:outline-none"
                         placeholder="Nhập UID người nhận..."
                     />
                 </div>
@@ -131,7 +136,7 @@ export const NotificationManager: React.FC = () => {
             <button
                 type="submit"
                 disabled={loading}
-                className="px-6 py-2.5 bg-primary text-primary-foreground font-semibold rounded-lg hover:bg-primary/90 transition-colors shadow-md shadow-primary/30 disabled:opacity-50 flex items-center gap-2"
+                className="px-6 py-2.5 bg-primary text-primary-foreground text-sm font-semibold rounded-lg hover:bg-primary/90 transition-colors shadow-xs disabled:opacity-50 flex items-center gap-2"
             >
                 <Send className="w-4 h-4" />
                 {loading ? 'Đang gửi...' : 'Gửi thông báo'}

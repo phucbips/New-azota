@@ -2,54 +2,72 @@ import { useState, useEffect } from "react";
 import { BookOpen, Users, ArrowRight } from "lucide-react";
 import { Link } from "react-router-dom";
 import { Course, courseService } from "../../services/course.service";
-import { orderService, isFreeNonVoucherOrder } from "../../services/order.service";
 import { Button } from "../ui/button";
+import { Skeleton } from "../shared/Skeleton";
+
+const TOP_COURSES_CACHE_KEY = "azota_landing_courses_v1";
+
+type PopularCourse = Pick<
+  Course,
+  "id" | "title" | "price" | "imageUrl" | "assignmentIds" | "enrollmentCount"
+> & {
+  paidCount: number;
+};
+
+function readCachedPopularCourses(): PopularCourse[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(TOP_COURSES_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
 
 export const MenuSection = () => {
-  const [courses, setCourses] = useState<(Course & { paidCount: number })[]>([]);
+  const [courses, setCourses] = useState<PopularCourse[]>(() => readCachedPopularCourses());
+  const [isFetching, setIsFetching] = useState<boolean>(() => readCachedPopularCourses().length === 0);
 
   useEffect(() => {
-    Promise.all([
-      courseService.getActiveCourses(),
-      orderService.getOrders().catch(() => []),
-    ]).then(([activeCourses, orders]) => {
-      // Tính lượt mua thực tế từ các đơn có phí / voucher (nếu là Admin), hoặc lấy từ enrollmentCount đã đồng bộ
-      const purchaseCountMap = new Map<string, number>();
-      const paidOrders = orders.filter(
-        (o) => (o.status === 'paid' || o.status === 'pay_later') && !isFreeNonVoucherOrder(o)
-      );
+    let mounted = true;
+    courseService
+      .getActiveCourses()
+      .then((activeCourses) => {
+        if (!mounted) return;
+        const coursesWithCount: PopularCourse[] = activeCourses.map((c) => ({
+          id: c.id,
+          title: c.title,
+          price: c.price,
+          imageUrl: c.imageUrl,
+          assignmentIds: c.assignmentIds || [],
+          enrollmentCount: c.enrollmentCount || 0,
+          paidCount: c.enrollmentCount || 0,
+        }));
 
-      paidOrders.forEach((o) => {
-        if (Array.isArray(o.items) && o.items.length > 0) {
-          o.items.forEach((item) => {
-            if (item.courseId) {
-              purchaseCountMap.set(item.courseId, (purchaseCountMap.get(item.courseId) || 0) + 1);
-            }
-          });
-        } else if (o.courseId) {
-          purchaseCountMap.set(o.courseId, (purchaseCountMap.get(o.courseId) || 0) + 1);
+        const topFour = coursesWithCount
+          .sort((a, b) => b.paidCount - a.paidCount)
+          .slice(0, 4);
+
+        setCourses(topFour);
+        setIsFetching(false);
+        try {
+          localStorage.setItem(TOP_COURSES_CACHE_KEY, JSON.stringify(topFour));
+        } catch {
+          // Ignore storage quota errors
         }
+      })
+      .catch(() => {
+        if (mounted) setIsFetching(false);
       });
 
-      const coursesWithCount = activeCourses.map((c) => ({
-        ...c,
-        paidCount:
-          orders.length > 0
-            ? purchaseCountMap.get(c.id) || 0
-            : c.enrollmentCount || 0,
-      }));
-
-      const sorted = coursesWithCount.sort((a, b) => b.paidCount - a.paidCount);
-      const coursesWithSales = sorted.filter((c) => c.paidCount > 0);
-      if (coursesWithSales.length >= 4) {
-        setCourses(sorted.slice(0, 4));
-      } else {
-        setCourses(sorted.slice(0, 4));
-      }
-    });
+    return () => {
+      mounted = false;
+    };
   }, []);
 
-  if (courses.length === 0) return null;
+  if (!isFetching && courses.length === 0) return null;
 
   return (
     <section className="border-b border-border bg-background py-16 md:py-24" id="courses">
@@ -73,47 +91,71 @@ export const MenuSection = () => {
         </div>
 
         <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
-          {courses.map((course) => (
-            <Link
-              key={course.id}
-              to="/courses"
-              className="group flex flex-col overflow-hidden rounded-xl border border-border bg-card transition-colors hover:border-foreground/20"
-            >
-              <div className="relative aspect-[16/10] overflow-hidden border-b border-border bg-muted">
-                {course.imageUrl ? (
-                  <img src={course.imageUrl} alt={course.title} className="h-full w-full object-cover" />
-                ) : (
-                  <div className="flex h-full w-full items-center justify-center text-muted-foreground">
-                    <BookOpen className="h-8 w-8 opacity-40" />
+          {isFetching && courses.length === 0
+            ? Array.from({ length: 4 }).map((_, idx) => (
+                <div
+                  key={`skeleton-${idx}`}
+                  className="flex flex-col overflow-hidden rounded-xl border border-border bg-card"
+                >
+                  <Skeleton className="aspect-[16/10] w-full rounded-none" />
+                  <div className="flex flex-1 flex-col gap-3 p-4">
+                    <Skeleton className="h-5 w-4/5" />
+                    <Skeleton className="h-4 w-3/5" />
+                    <div className="mt-auto pt-4">
+                      <Skeleton className="h-4 w-full" />
+                    </div>
                   </div>
-                )}
-              </div>
-
-              <div className="flex flex-1 flex-col p-4">
-                <h3 className="line-clamp-2 text-base font-semibold text-foreground group-hover:text-primary transition-colors">
-                  {course.title}
-                </h3>
-
-                <div className="mt-auto pt-4">
-                  <div className="flex items-center justify-between border-t border-border pt-3 text-xs text-muted-foreground">
-                    <span className="flex items-center gap-1.5">
-                      <Users className="h-3.5 w-3.5" />
-                      {course.paidCount || 0} học viên
-                    </span>
-                    <span className="flex items-center gap-1.5">
-                      <BookOpen className="h-3.5 w-3.5" />
-                      {course.assignmentIds?.length || 0} bài
-                    </span>
-                  </div>
-                  <p className="mt-2.5 text-sm font-semibold text-foreground tabular-nums">
-                    {course.price > 0
-                      ? new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND" }).format(course.price)
-                      : "Miễn phí"}
-                  </p>
                 </div>
-              </div>
-            </Link>
-          ))}
+              ))
+            : courses.map((course) => (
+                <Link
+                  key={course.id}
+                  to="/courses"
+                  className="group flex flex-col overflow-hidden rounded-xl border border-border bg-card transition-colors hover:border-foreground/20"
+                >
+                  <div className="relative aspect-[16/10] overflow-hidden border-b border-border bg-muted">
+                    {course.imageUrl ? (
+                      <img
+                        src={course.imageUrl}
+                        alt={course.title}
+                        width={640}
+                        height={400}
+                        loading="lazy"
+                        decoding="async"
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center text-muted-foreground">
+                        <BookOpen className="h-8 w-8 opacity-40" />
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-1 flex-col p-4">
+                    <h3 className="line-clamp-2 text-base font-semibold text-foreground transition-colors group-hover:text-primary">
+                      {course.title}
+                    </h3>
+
+                    <div className="mt-auto pt-4">
+                      <div className="flex items-center justify-between border-t border-border pt-3 text-xs text-muted-foreground">
+                        <span className="flex items-center gap-1.5 tabular-nums">
+                          <Users className="h-3.5 w-3.5" />
+                          {course.paidCount || 0} học viên
+                        </span>
+                        <span className="flex items-center gap-1.5 tabular-nums">
+                          <BookOpen className="h-3.5 w-3.5" />
+                          {course.assignmentIds?.length || 0} bài
+                        </span>
+                      </div>
+                      <p className="mt-2.5 text-sm font-semibold text-foreground tabular-nums">
+                        {course.price > 0
+                          ? new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND" }).format(course.price)
+                          : "Miễn phí"}
+                      </p>
+                    </div>
+                  </div>
+                </Link>
+              ))}
         </div>
       </div>
     </section>

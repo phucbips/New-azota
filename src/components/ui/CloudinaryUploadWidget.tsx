@@ -1,7 +1,9 @@
 'use client'; // Keeping this though mostly for Next.js, harmless in Vite
 
-import React, { useState } from 'react';
-import ImageCropper from './ImageCropper';
+import React, { useState, Suspense } from 'react';
+import { lazyWithRetry } from '../../lib/lazyWithRetry';
+
+const ImageCropper = lazyWithRetry(() => import('./ImageCropper'));
 
 interface CloudinaryUploadWidgetProps {
   onUploadSuccess: (url: string) => void;
@@ -126,7 +128,7 @@ export default function CloudinaryUploadWidget({
           <button
             type="button"
             onClick={removeImage}
-            className="absolute top-2 right-2 bg-destructive hover:bg-destructive/90 text-destructive-foreground p-1.5 rounded-full shadow-md transition-all"
+            className="absolute top-2 right-2 bg-destructive hover:bg-destructive/90 text-destructive-foreground p-1.5 rounded-full shadow-md transition-colors"
             title="Xóa ảnh"
           >
             <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -158,12 +160,14 @@ export default function CloudinaryUploadWidget({
       )}
 
       {cropImage && (
+        <Suspense fallback={null}>
           <ImageCropper
-             imageSrc={cropImage}
-             onCropDone={handleCropDone}
-             onCancel={() => setCropImage(null)}
-             aspect={aspectRatio}
+            imageSrc={cropImage}
+            onCropDone={handleCropDone}
+            onCancel={() => setCropImage(null)}
+            aspect={aspectRatio}
           />
+        </Suspense>
       )}
     </div>
   );

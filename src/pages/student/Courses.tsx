@@ -1,9 +1,10 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useMemo, useDeferredValue } from 'react';
 import { PageHeader } from '../../components/ui/PageHeader';
-import { Course, courseService } from '../../services/course.service';
-import { Order, orderService, hasPayOSAttempt } from '../../services/order.service';
+import { Course } from '../../services/course.service';
+import { orderService } from '../../services/order.service';
 import { useAuth } from '../../hooks/useAuth';
 import { useCart } from '../../contexts/CartContext';
+import { useStudentData } from '../../contexts/StudentDataContext';
 import { BookOpen, Tag, ShoppingCart, Loader2, CheckCircle, Search, Filter, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Link, useNavigate } from 'react-router-dom';
@@ -11,52 +12,13 @@ import { Link, useNavigate } from 'react-router-dom';
 export const StudentCourses: React.FC = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
-  const [courses, setCourses] = useState<Course[]>([]);
-  const [orders, setOrders] = useState<Order[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { activeCourses: courses, orders, coursesLoading: loading } = useStudentData();
   const [purchasing, setPurchasing] = useState<string | null>(null);
-  const verifiedRef = useRef<Set<string>>(new Set());
 
   // Filter States
   const [searchQuery, setSearchQuery] = useState('');
+  const deferredSearch = useDeferredValue(searchQuery);
   const [courseFilter, setCourseFilter] = useState<'all' | 'owned' | 'unowned' | 'free'>('all');
-
-  useEffect(() => {
-    const unsubCourses = courseService.subscribeToCourses((data) => {
-      setCourses(data.filter((c) => c.isActive));
-      setLoading(false);
-    });
-
-    let unsubOrders = () => {};
-    if (user?.uid) {
-      unsubOrders = orderService.subscribeToUserOrders(user.uid, (data) => {
-        setOrders(data);
-      });
-    }
-
-    return () => {
-      unsubCourses();
-      unsubOrders();
-    };
-  }, [user?.uid]);
-
-  // Tự động đối chiếu với cổng PayOS (chỉ đơn đã từng tạo QR, mỗi đơn 1 lần / phiên)
-  useEffect(() => {
-    if (!user?.uid || orders.length === 0) return;
-
-    orders
-      .filter(
-        (o) =>
-          (o.status === 'pending' || o.status === 'pay_later') &&
-          Number(o.amount || 0) > 0 &&
-          hasPayOSAttempt(o) &&
-          !verifiedRef.current.has(o.id)
-      )
-      .forEach((ord) => {
-        verifiedRef.current.add(ord.id);
-        orderService.verifyOrderWithPayOS(ord).catch(() => {});
-      });
-  }, [user?.uid, orders]);
 
   const { addToCart, cartItems } = useCart();
 
@@ -116,32 +78,28 @@ export const StudentCourses: React.FC = () => {
     [user?.enrolledCourses]
   );
 
-  /**
-   * Determines course ownership status by checking BOTH:
-   * 1. `user.enrolledCourses` (granted directly by Admin or unlocked after purchase)
-   * 2. User's orders (`paid` / `pay_later` -> owned; `pending` -> awaiting payment)
-   */
-  const getCourseStatus = (courseId: string): 'paid' | 'pending' | 'unpurchased' => {
-    if (enrolledSet.has(courseId)) {
-      return 'paid';
-    }
-
-    const matchingOrders = orders.filter(
-      (o) =>
-        o.courseId === courseId ||
-        (Array.isArray(o.items) && o.items.some((i) => i.courseId === courseId))
-    );
-
-    if (matchingOrders.some((o) => o.status === 'paid' || o.status === 'pay_later')) {
-      return 'paid';
-    }
-
-    if (matchingOrders.some((o) => o.status === 'pending')) {
-      return 'pending';
-    }
-
-    return 'unpurchased';
-  };
+  const courseStatusMap = useMemo(() => {
+    const map = new Map<string, 'paid' | 'pending' | 'unpurchased'>();
+    courses.forEach((c) => {
+      if (enrolledSet.has(c.id)) {
+        map.set(c.id, 'paid');
+        return;
+      }
+      const matchingOrders = orders.filter(
+        (o) =>
+          o.courseId === c.id ||
+          (Array.isArray(o.items) && o.items.some((i) => i.courseId === c.id))
+      );
+      if (matchingOrders.some((o) => o.status === 'paid' || o.status === 'pay_later')) {
+        map.set(c.id, 'paid');
+      } else if (matchingOrders.some((o) => o.status === 'pending')) {
+        map.set(c.id, 'pending');
+      } else {
+        map.set(c.id, 'unpurchased');
+      }
+    });
+    return map;
+  }, [courses, enrolledSet, orders]);
 
   const filterCounts = useMemo(() => {
     let owned = 0;
@@ -149,19 +107,19 @@ export const StudentCourses: React.FC = () => {
     let free = 0;
 
     courses.forEach((c) => {
-      const st = getCourseStatus(c.id);
+      const st = courseStatusMap.get(c.id) || 'unpurchased';
       if (st === 'paid') owned++;
       else unowned++;
       if (c.price === 0) free++;
     });
 
     return { all: courses.length, owned, unowned, free };
-  }, [courses, enrolledSet, orders]);
+  }, [courses, courseStatusMap]);
 
   const filteredCourses = useMemo(() => {
-    const q = searchQuery.toLowerCase().trim();
+    const q = deferredSearch.toLowerCase().trim();
     return courses.filter((c) => {
-      const st = getCourseStatus(c.id);
+      const st = courseStatusMap.get(c.id) || 'unpurchased';
       if (courseFilter === 'owned' && st !== 'paid') return false;
       if (courseFilter === 'unowned' && st === 'paid') return false;
       if (courseFilter === 'free' && c.price !== 0) return false;
@@ -172,18 +130,18 @@ export const StudentCourses: React.FC = () => {
       }
       return true;
     });
-  }, [courses, courseFilter, searchQuery, enrolledSet, orders]);
+  }, [courses, courseFilter, deferredSearch, courseStatusMap]);
 
-  if (loading) {
+  if (loading && courses.length === 0) {
     return (
-      <div className="flex items-center justify-center h-64">
-        <Loader2 className="w-8 h-8 animate-spin text-primary" />
+      <div className="flex h-64 items-center justify-center">
+        <Loader2 className="h-8 w-8 animate-spin text-primary" />
       </div>
     );
   }
 
   return (
-    <div className="flex flex-col gap-6 max-w-7xl mx-auto pb-10">
+    <div className="mx-auto flex w-full max-w-7xl flex-col gap-5 sm:gap-6 pb-10">
       <PageHeader
         title="Danh sách Khóa học"
         subtitle="Khám phá, lọc nhanh khóa học đã sở hữu hoặc đăng ký khóa học mới."
@@ -191,10 +149,10 @@ export const StudentCourses: React.FC = () => {
 
       {/* Course Filter Bar */}
       {courses.length > 0 && (
-        <div className="bg-card border border-border rounded-xl p-4 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 shadow-sm">
+        <div className="flex flex-col items-stretch justify-between gap-3 rounded-xl border border-border bg-card p-4 shadow-xs md:flex-row md:items-center">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-xs font-semibold text-muted-foreground mr-1 flex items-center gap-1">
-              <Filter className="w-3.5 h-3.5" /> Bộ lọc:
+            <span className="mr-1 flex items-center gap-1 text-xs font-semibold text-muted-foreground">
+              <Filter className="h-3.5 w-3.5" /> Bộ lọc:
             </span>
             {(
               [
@@ -210,15 +168,15 @@ export const StudentCourses: React.FC = () => {
                   key={tab.id}
                   type="button"
                   onClick={() => setCourseFilter(tab.id)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                  className={`inline-flex min-h-8 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
                     active
-                      ? 'bg-primary text-primary-foreground shadow-sm'
-                      : 'bg-muted/50 text-muted-foreground hover:text-foreground hover:bg-muted'
+                      ? 'bg-primary text-primary-foreground'
+                      : 'bg-muted/50 text-muted-foreground hover:bg-muted hover:text-foreground'
                   }`}
                 >
                   <span>{tab.label}</span>
                   <span
-                    className={`px-1.5 py-0.2 rounded-full text-[11px] ${
+                    className={`rounded-full px-1.5 text-[11px] tabular-nums ${
                       active
                         ? 'bg-primary-foreground/20 text-primary-foreground'
                         : 'bg-background text-muted-foreground'
@@ -232,30 +190,32 @@ export const StudentCourses: React.FC = () => {
           </div>
 
           <div className="relative w-full md:w-72">
-            <Search className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <input
-              type="text"
+              type="search"
+              aria-label="Tìm tên khóa học"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Tìm tên khóa học..."
-              className="w-full pl-9 pr-8 py-1.5 bg-background border border-input rounded-lg text-sm text-foreground placeholder-muted-foreground focus:ring-2 focus:ring-primary/20 focus:border-primary outline-none"
+              className="h-10 md:h-9 w-full rounded-lg border border-input bg-background pl-9 pr-8 text-base md:text-sm text-foreground placeholder:text-muted-foreground/70 transition-colors focus:border-ring focus:outline-none focus:ring-[3px] focus:ring-ring/15"
             />
             {searchQuery && (
               <button
                 type="button"
+                aria-label="Xóa tìm kiếm"
                 onClick={() => setSearchQuery('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-1"
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1 text-muted-foreground hover:text-foreground"
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="h-3.5 w-3.5" />
               </button>
             )}
           </div>
         </div>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
         {filteredCourses.map((course) => {
-          const status = getCourseStatus(course.id);
+          const status = courseStatusMap.get(course.id) || 'unpurchased';
           const pendingOrder = orders.find(
             (o) =>
               o.status === 'pending' &&
@@ -267,46 +227,50 @@ export const StudentCourses: React.FC = () => {
           return (
             <div
               key={course.id}
-              className="bg-card rounded-xl border border-border overflow-hidden hover:border-primary/40 transition-colors group flex flex-col"
+              className="content-auto group flex flex-col overflow-hidden rounded-xl border border-border bg-card transition-colors hover:border-primary/40"
             >
-              <div className="aspect-video w-full bg-muted relative">
+              <div className="relative aspect-video w-full bg-muted border-b border-border">
                 {course.imageUrl ? (
                   <img
                     src={course.imageUrl}
                     alt={course.title}
-                    className="w-full h-full object-cover"
+                    width={640}
+                    height={360}
+                    loading="lazy"
+                    decoding="async"
+                    className="h-full w-full object-cover"
                   />
                 ) : (
-                  <div className="w-full h-full flex items-center justify-center text-muted-foreground">
-                    <BookOpen className="w-12 h-12 opacity-20" />
+                  <div className="flex h-full w-full items-center justify-center text-muted-foreground">
+                    <BookOpen className="h-12 w-12 opacity-20" />
                   </div>
                 )}
                 {status === 'paid' && (
-                  <div className="absolute top-3 left-3 bg-success text-success-foreground px-3 py-1 rounded-full text-xs font-semibold flex items-center gap-1">
-                    <CheckCircle className="w-3.5 h-3.5" /> Đã sở hữu
+                  <div className="absolute left-3 top-3 flex items-center gap-1 rounded-full bg-success px-3 py-1 text-xs font-semibold text-success-foreground">
+                    <CheckCircle className="h-3.5 w-3.5" /> Đã sở hữu
                   </div>
                 )}
                 {status === 'pending' && (
-                  <div className="absolute top-3 left-3 bg-warning text-warning-foreground px-3 py-1 rounded-full text-xs font-semibold">
+                  <div className="absolute left-3 top-3 rounded-full bg-warning px-3 py-1 text-xs font-semibold text-warning-foreground">
                     Chờ thanh toán
                   </div>
                 )}
               </div>
-              <div className="p-6 flex-1 flex flex-col">
-                <h3 className="font-semibold text-lg text-card-foreground line-clamp-2">
+              <div className="flex flex-1 flex-col p-5">
+                <h3 className="line-clamp-2 text-base sm:text-lg font-semibold text-card-foreground">
                   {course.title}
                 </h3>
-                <p className="text-sm text-muted-foreground mt-2 line-clamp-3">
+                <p className="mt-1.5 line-clamp-3 text-sm text-muted-foreground">
                   {course.description}
                 </p>
 
-                <div className="mt-4 flex items-center gap-4 text-sm font-medium text-muted-foreground bg-muted/40 p-3 rounded-lg">
-                  <div className="flex items-center gap-1.5">
-                    <BookOpen className="w-4 h-4 text-primary" />{' '}
+                <div className="mt-4 flex items-center gap-4 rounded-lg bg-muted/40 p-3 text-sm font-medium text-muted-foreground">
+                  <div className="flex items-center gap-1.5 tabular-nums">
+                    <BookOpen className="h-4 w-4 text-primary" />{' '}
                     {(course.assignmentIds || []).length} Bài học
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    <Tag className="w-4 h-4 text-success" />
+                  <div className="flex items-center gap-1.5 tabular-nums">
+                    <Tag className="h-4 w-4 text-success" />
                     {course.price > 0
                       ? new Intl.NumberFormat('vi-VN', {
                           style: 'currency',
@@ -316,32 +280,33 @@ export const StudentCourses: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="mt-auto pt-5">
+                <div className="mt-auto pt-4">
                   {status === 'paid' ? (
                     <Link
                       to={`/student/assignments?courseId=${course.id}`}
-                      className="w-full py-2.5 bg-success/10 text-success border border-success/20 rounded-lg text-sm font-semibold hover:bg-success/15 transition-colors flex items-center justify-center gap-1.5"
+                      className="flex min-h-10 w-full items-center justify-center gap-1.5 rounded-lg border border-success/20 bg-success/10 py-2.5 text-sm font-semibold text-success transition-colors hover:bg-success/15"
                     >
-                      <CheckCircle className="w-4 h-4" />
+                      <CheckCircle className="h-4 w-4" />
                       Vào học ngay
                     </Link>
                   ) : status === 'pending' && pendingOrder ? (
                     <Link
                       to={`/student/payment?orderId=${pendingOrder.id}`}
-                      className="w-full py-2.5 bg-warning hover:bg-warning/90 text-warning-foreground rounded-lg text-sm font-semibold transition-colors flex items-center justify-center"
+                      className="flex min-h-10 w-full items-center justify-center rounded-lg bg-warning py-2.5 text-sm font-semibold text-warning-foreground transition-colors hover:bg-warning/90"
                     >
                       Tiếp tục thanh toán
                     </Link>
                   ) : (
                     <button
+                      type="button"
                       onClick={() => handlePurchaseClick(course)}
                       disabled={purchasing === course.id}
-                      className="w-full py-2.5 bg-primary hover:bg-primary/90 text-primary-foreground rounded-lg text-sm font-semibold transition-colors flex items-center justify-center gap-2"
+                      className="flex min-h-10 w-full items-center justify-center gap-2 rounded-lg bg-primary py-2.5 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
                     >
                       {purchasing === course.id ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <Loader2 className="h-4 w-4 animate-spin" />
                       ) : (
-                        <ShoppingCart className="w-4 h-4" />
+                        <ShoppingCart className="h-4 w-4" />
                       )}
                       {course.price === 0
                         ? 'Nhận khóa học'
@@ -356,8 +321,8 @@ export const StudentCourses: React.FC = () => {
           );
         })}
         {filteredCourses.length === 0 && (
-          <div className="col-span-full py-16 text-center bg-card rounded-xl border border-border border-dashed">
-            <BookOpen className="w-12 h-12 text-muted-foreground/30 mx-auto mb-3" />
+          <div className="col-span-full rounded-xl border border-dashed border-border bg-card py-16 text-center">
+            <BookOpen className="mx-auto mb-3 h-12 w-12 text-muted-foreground/30" />
             <p className="text-base font-semibold text-foreground">
               {courses.length === 0
                 ? 'Hiện tại chưa có khóa học nào.'
@@ -370,7 +335,7 @@ export const StudentCourses: React.FC = () => {
                   setCourseFilter('all');
                   setSearchQuery('');
                 }}
-                className="mt-3 px-4 py-2 text-xs font-semibold bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition-colors"
+                className="mt-3 min-h-9 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
               >
                 Xem tất cả khóa học
               </button>
