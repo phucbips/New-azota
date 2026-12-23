@@ -32,6 +32,28 @@ export const StudentHome: React.FC = () => {
         description="Theo dõi tiến độ học tập, khóa học đã đăng ký và bắt đầu luyện đề ngay."
       />
 
+      {/* Real Student Metrics */}
+      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3 sm:gap-4">
+        <StatCard
+          title="Khối lớp hiện tại"
+          value={user?.grade ? `Khối ${user.grade}` : 'Chưa chọn'}
+          icon={<GraduationCap className="h-5 w-5 text-primary" />}
+          trend="Đang theo học"
+        />
+        <StatCard
+          title="Khóa học đã sở hữu"
+          value={`${ownedCourses.length} khóa`}
+          icon={<BookOpen className="h-5 w-5 text-success" />}
+          trend={ownedCourses.length > 0 ? 'Đã kích hoạt' : 'Khám phá khóa học mới'}
+        />
+        <StatCard
+          title="Bài tập của tôi"
+          value={`${studentAssignments.length} bài`}
+          icon={<FileText className="h-5 w-5 text-primary" />}
+          trend="Sẵn sàng luyện tập"
+        />
+      </div>
+
       {/* Task-First Section: Immediate 1-thumb reach to newest assignments on mobile & PC */}
       {recentAssignments.length > 0 ? (
         <section className="rounded-xl border border-border bg-card p-4 sm:p-5 shadow-xs">
@@ -122,28 +144,6 @@ export const StudentHome: React.FC = () => {
           </div>
         </section>
       )}
-
-      {/* Real Student Metrics */}
-      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3 sm:gap-4">
-        <StatCard
-          title="Khối lớp hiện tại"
-          value={user?.grade ? `Khối ${user.grade}` : 'Chưa chọn'}
-          icon={<GraduationCap className="h-5 w-5 text-primary" />}
-          trend="Đang theo học"
-        />
-        <StatCard
-          title="Khóa học đã sở hữu"
-          value={`${ownedCourses.length} khóa`}
-          icon={<BookOpen className="h-5 w-5 text-success" />}
-          trend={ownedCourses.length > 0 ? 'Đã kích hoạt' : 'Khám phá khóa học mới'}
-        />
-        <StatCard
-          title="Bài tập của tôi"
-          value={`${studentAssignments.length} bài`}
-          icon={<FileText className="h-5 w-5 text-primary" />}
-          trend="Sẵn sàng luyện tập"
-        />
-      </div>
 
       {/* Secondary Quick Navigation Bar when student already has assignments */}
       {recentAssignments.length > 0 && (
