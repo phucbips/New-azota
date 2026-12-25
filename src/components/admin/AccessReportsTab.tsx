@@ -12,10 +12,11 @@ import {
   ChevronUp,
   Clock,
   Info,
+  Cpu,
 } from 'lucide-react';
 import {
   accessReportService,
-  classifyAccountRisk,
+  evaluateAccountRisk,
   RiskLevel,
   UserAccessReport,
 } from '../../services/accessReport.service';
@@ -105,16 +106,32 @@ export const AccessReportsTab: React.FC = () => {
         const devicesInWindow = (r.recentDevices || []).filter(
           (entry) => (entry.lastSeenAt || 0) >= cutoff
         );
+
+        // Identify the earliest known device as the user's primary/familiar device
+        const allDevices = r.recentDevices || [];
+        let primaryDeviceId: string | null = null;
+        let earliestTs = Infinity;
+        allDevices.forEach((d) => {
+          const ts = d.firstSeenAt || d.lastSeenAt || Infinity;
+          if (ts < earliestTs) {
+            earliestTs = ts;
+            primaryDeviceId = d.deviceId;
+          }
+        });
+
         const ipCount = ipsInWindow.length;
         const deviceCount = devicesInWindow.length;
-        const risk = classifyAccountRisk(ipCount, deviceCount, r.sessionSwitchCount || 0);
+        const evaluation = evaluateAccountRisk(ipsInWindow, devicesInWindow);
+
         return {
           report: r,
           ipsInWindow,
           devicesInWindow,
+          primaryDeviceId,
           ipCount,
           deviceCount,
-          risk,
+          risk: evaluation.risk,
+          reason: evaluation.reason,
         };
       })
       .filter((row) => row.report.lastSeenAt >= cutoff || row.ipCount > 0 || row.deviceCount > 0)
@@ -150,7 +167,13 @@ export const AccessReportsTab: React.FC = () => {
         const matchIp = row.ipsInWindow.some(
           (i) => i.ip.toLowerCase().includes(q) || (i.city || '').toLowerCase().includes(q)
         );
-        if (!matchUser && !matchIp) return false;
+        const matchDevice = row.devicesInWindow.some(
+          (d) =>
+            (d.hardwareCode || '').toLowerCase().includes(q) ||
+            (d.deviceId || '').toLowerCase().includes(q) ||
+            (d.hardwareSummary || '').toLowerCase().includes(q)
+        );
+        if (!matchUser && !matchIp && !matchDevice) return false;
       }
       return true;
     });
@@ -175,11 +198,11 @@ export const AccessReportsTab: React.FC = () => {
       <div className="flex items-start gap-2.5 rounded-xl border border-border bg-muted/40 px-4 py-3 text-xs text-muted-foreground">
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
         <p className="leading-relaxed">
-          Chế độ <strong className="text-foreground">chỉ xem báo cáo</strong> — hệ thống không tự
-          động khóa tài khoản. Học sinh chuyển đổi giữa WiFi ở nhà và 4G/5G có thể tạo 2 IP khác
-          nhau cùng thành phố, nên hãy ưu tiên kiểm tra các tài khoản có{' '}
-          <strong className="text-foreground">≥3 thiết bị</strong> hoặc{' '}
-          <strong className="text-foreground">≥5 IP</strong>.
+          Chế độ <strong className="text-foreground">chỉ xem báo cáo</strong> — hệ thống nhận diện
+          theo <strong className="text-foreground">Mã máy phần cứng</strong> (giữ nguyên kể cả khi
+          mở tab ẩn danh hoặc đổi WiFi/4G). Cùng 1 máy đổi nhiều IP hoặc 1 máy tính + 1 điện thoại
+          cùng khu vực đều được tính là <strong className="text-foreground">Bình thường</strong>;
+          chỉ cảnh báo khi xuất hiện thiết bị lạ cùng loại hoặc 2 máy ở 2 IP/khu vực khác nhau.
         </p>
       </div>
 
@@ -193,7 +216,9 @@ export const AccessReportsTab: React.FC = () => {
           <p className="mt-2 text-2xl font-semibold tracking-tight text-foreground tabular-nums">
             {summary.high}
           </p>
-          <p className="mt-1 text-xs text-muted-foreground">≥3 thiết bị, ≥5 IP hoặc đổi phiên ≥4 lần</p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            ≥3 mã máy khác nhau hoặc 2 máy ở 2 IP/khu vực trong 2 giờ
+          </p>
         </div>
 
         <div className="rounded-xl border border-border bg-card p-4">
@@ -204,7 +229,9 @@ export const AccessReportsTab: React.FC = () => {
           <p className="mt-2 text-2xl font-semibold tracking-tight text-foreground tabular-nums">
             {summary.watch}
           </p>
-          <p className="mt-1 text-xs text-muted-foreground">≥2 thiết bị hoặc ≥3 IP trong kỳ</p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            2 thiết bị cùng loại hoặc 2 thiết bị ở 2 IP khác nhau
+          </p>
         </div>
 
         <div className="rounded-xl border border-border bg-card p-4">
@@ -225,8 +252,8 @@ export const AccessReportsTab: React.FC = () => {
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             type="search"
-            aria-label="Tìm theo tên, email hoặc IP"
-            placeholder="Tìm tên, email hoặc IP..."
+            aria-label="Tìm theo tên, email, IP hoặc mã máy"
+            placeholder="Tìm tên, email, IP hoặc #mã máy..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="pl-9"
@@ -294,127 +321,180 @@ export const AccessReportsTab: React.FC = () => {
           </div>
         ) : (
           <div className="divide-y divide-border">
-            {filteredRows.map(({ report, ipsInWindow, devicesInWindow, ipCount, deviceCount, risk }) => {
-              const isExpanded = expandedUid === report.uid;
-              const riskInfo = RISK_META[risk];
+            {filteredRows.map(
+              ({
+                report,
+                ipsInWindow,
+                devicesInWindow,
+                primaryDeviceId,
+                ipCount,
+                deviceCount,
+                risk,
+                reason,
+              }) => {
+                const isExpanded = expandedUid === report.uid;
+                const riskInfo = RISK_META[risk];
 
-              return (
-                <div key={report.uid} className="content-auto-row">
-                  <button
-                    type="button"
-                    onClick={() => setExpandedUid(isExpanded ? null : report.uid)}
-                    className="flex w-full flex-col gap-3 px-4 py-3.5 text-left transition-colors hover:bg-muted/40 sm:flex-row sm:items-center sm:justify-between sm:px-5"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="truncate text-sm font-semibold text-foreground">
-                          {report.displayName || report.email || report.uid}
-                        </span>
-                        <StatusBadge type={riskInfo.badgeType}>{riskInfo.label}</StatusBadge>
-                      </div>
-                      <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                        {report.email} · Gần nhất: {report.lastIp || '—'}
-                        {report.lastCity ? ` (${report.lastCity})` : ''} ·{' '}
-                        {formatTimeAgo(report.lastSeenAt)}
-                      </p>
-                    </div>
-
-                    <div className="flex shrink-0 items-center gap-4 text-xs">
-                      <div className="text-center">
-                        <p className="font-semibold text-foreground tabular-nums">{ipCount}</p>
-                        <p className="text-muted-foreground">IP</p>
-                      </div>
-                      <div className="text-center">
-                        <p className="font-semibold text-foreground tabular-nums">{deviceCount}</p>
-                        <p className="text-muted-foreground">Thiết bị</p>
-                      </div>
-                      <div className="text-center">
-                        <p className="font-semibold text-foreground tabular-nums">
-                          {report.sessionSwitchCount || 0}
+                return (
+                  <div key={report.uid} className="content-auto-row">
+                    <button
+                      type="button"
+                      onClick={() => setExpandedUid(isExpanded ? null : report.uid)}
+                      className="flex w-full flex-col gap-3 px-4 py-3.5 text-left transition-colors hover:bg-muted/40 sm:flex-row sm:items-center sm:justify-between sm:px-5"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="truncate text-sm font-semibold text-foreground">
+                            {report.displayName || report.email || report.uid}
+                          </span>
+                          <StatusBadge type={riskInfo.badgeType}>{riskInfo.label}</StatusBadge>
+                        </div>
+                        <p className="mt-1 text-xs font-medium text-foreground/80">{reason}</p>
+                        <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                          {report.email} · Gần nhất: {report.lastIp || '—'}
+                          {report.lastCity ? ` (${report.lastCity})` : ''}
+                          {report.lastHardwareCode ? ` · Máy ${report.lastHardwareCode}` : ''} ·{' '}
+                          {formatTimeAgo(report.lastSeenAt)}
                         </p>
-                        <p className="text-muted-foreground">Đổi phiên</p>
-                      </div>
-                      {isExpanded ? (
-                        <ChevronUp className="h-4 w-4 text-muted-foreground" />
-                      ) : (
-                        <ChevronDown className="h-4 w-4 text-muted-foreground" />
-                      )}
-                    </div>
-                  </button>
-
-                  {isExpanded && (
-                    <div className="grid grid-cols-1 gap-4 border-t border-border bg-muted/20 p-4 sm:p-5 lg:grid-cols-2">
-                      {/* IP History */}
-                      <div>
-                        <h4 className="mb-2.5 flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                          <Globe className="h-3.5 w-3.5 text-primary" />
-                          Danh sách IP trong kỳ ({ipsInWindow.length})
-                        </h4>
-                        <div className="space-y-2">
-                          {ipsInWindow.map((entry) => (
-                            <div
-                              key={entry.ip}
-                              className="flex items-start justify-between gap-3 rounded-lg border border-border bg-card px-3 py-2 text-xs"
-                            >
-                              <div className="min-w-0">
-                                <p className="font-mono font-semibold text-foreground break-all">
-                                  {entry.ip}
-                                </p>
-                                <p className="mt-0.5 text-muted-foreground">
-                                  {entry.city
-                                    ? `${entry.city}${entry.country ? `, ${entry.country}` : ''} · `
-                                    : entry.country
-                                      ? `${entry.country} · `
-                                      : ''}
-                                  {entry.deviceLabel}
-                                </p>
-                              </div>
-                              <div className="shrink-0 text-right text-muted-foreground tabular-nums">
-                                <p className="font-medium text-foreground">{entry.hitCount} lượt</p>
-                                <p className="flex items-center justify-end gap-1">
-                                  <Clock className="h-3 w-3" />
-                                  {formatDateTime(entry.lastSeenAt)}
-                                </p>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
                       </div>
 
-                      {/* Device History */}
-                      <div>
-                        <h4 className="mb-2.5 flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                          <Monitor className="h-3.5 w-3.5 text-primary" />
-                          Thiết bị đã đăng nhập ({devicesInWindow.length})
-                        </h4>
-                        <div className="space-y-2">
-                          {devicesInWindow.map((dev) => (
-                            <div
-                              key={dev.deviceId}
-                              className="flex items-start justify-between gap-3 rounded-lg border border-border bg-card px-3 py-2 text-xs"
-                            >
-                              <div className="min-w-0">
-                                <p className="flex items-center gap-1.5 font-semibold text-foreground">
-                                  <DeviceIcon type={dev.deviceType} />
-                                  <span className="truncate">{dev.deviceLabel}</span>
-                                </p>
-                                <p className="mt-0.5 font-mono text-muted-foreground">
-                                  IP cuối: {dev.lastIp}
-                                </p>
+                      <div className="flex shrink-0 items-center gap-4 text-xs">
+                        <div className="text-center">
+                          <p className="font-semibold text-foreground tabular-nums">{ipCount}</p>
+                          <p className="text-muted-foreground">IP</p>
+                        </div>
+                        <div className="text-center">
+                          <p className="font-semibold text-foreground tabular-nums">{deviceCount}</p>
+                          <p className="text-muted-foreground">Mã máy</p>
+                        </div>
+                        <div className="text-center">
+                          <p className="font-semibold text-foreground tabular-nums">
+                            {report.sessionSwitchCount || 0}
+                          </p>
+                          <p className="text-muted-foreground">Đổi máy</p>
+                        </div>
+                        {isExpanded ? (
+                          <ChevronUp className="h-4 w-4 text-muted-foreground" />
+                        ) : (
+                          <ChevronDown className="h-4 w-4 text-muted-foreground" />
+                        )}
+                      </div>
+                    </button>
+
+                    {isExpanded && (
+                      <div className="grid grid-cols-1 gap-4 border-t border-border bg-muted/20 p-4 sm:p-5 lg:grid-cols-2">
+                        {/* Device History */}
+                        <div>
+                          <h4 className="mb-2.5 flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                            <Cpu className="h-3.5 w-3.5 text-primary" />
+                            Thiết bị đã đăng nhập ({devicesInWindow.length})
+                          </h4>
+                          <div className="space-y-2">
+                            {devicesInWindow.map((dev) => {
+                              const isPrimary = primaryDeviceId === dev.deviceId;
+                              const codeLabel =
+                                dev.hardwareCode ||
+                                (dev.deviceId.includes('-')
+                                  ? `#${dev.deviceId.split('-')[1]?.slice(0, 6)}`
+                                  : `#${dev.deviceId.slice(0, 6)}`);
+                              const ipCountOnDevice = dev.ipsSeen?.length || 1;
+
+                              return (
+                                <div
+                                  key={dev.deviceId}
+                                  className="flex items-start justify-between gap-3 rounded-lg border border-border bg-card px-3 py-2.5 text-xs"
+                                >
+                                  <div className="min-w-0">
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <DeviceIcon type={dev.deviceType} />
+                                      <span className="font-mono font-semibold text-primary">
+                                        {codeLabel}
+                                      </span>
+                                      <span className="font-semibold text-foreground">
+                                        {dev.deviceLabel}
+                                      </span>
+                                      {isPrimary ? (
+                                        <span className="rounded bg-success/10 px-1.5 py-0.5 text-[10px] font-semibold text-success">
+                                          Thiết bị quen
+                                        </span>
+                                      ) : (
+                                        <span className="rounded bg-warning/15 px-1.5 py-0.5 text-[10px] font-semibold text-warning">
+                                          Thiết bị lạ
+                                        </span>
+                                      )}
+                                    </div>
+                                    {dev.hardwareSummary && (
+                                      <p className="mt-1 text-muted-foreground">
+                                        Cấu hình: {dev.hardwareSummary}
+                                      </p>
+                                    )}
+                                    <p className="mt-0.5 font-mono text-muted-foreground">
+                                      IP cuối: {dev.lastIp}
+                                      {dev.lastCity ? ` (${dev.lastCity})` : ''}
+                                      {ipCountOnDevice > 1
+                                        ? ` · Đổi ${ipCountOnDevice} IP trên máy này`
+                                        : ''}
+                                    </p>
+                                  </div>
+                                  <div className="shrink-0 text-right text-muted-foreground tabular-nums">
+                                    <p className="font-medium text-foreground">{dev.hitCount} lượt</p>
+                                    <p>{formatDateTime(dev.lastSeenAt)}</p>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* IP History */}
+                        <div>
+                          <h4 className="mb-2.5 flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                            <Globe className="h-3.5 w-3.5 text-primary" />
+                            Danh sách IP trong kỳ ({ipsInWindow.length})
+                          </h4>
+                          <div className="space-y-2">
+                            {ipsInWindow.map((entry) => (
+                              <div
+                                key={entry.ip}
+                                className="flex items-start justify-between gap-3 rounded-lg border border-border bg-card px-3 py-2.5 text-xs"
+                              >
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-2">
+                                    <p className="font-mono font-semibold text-foreground break-all">
+                                      {entry.ip}
+                                    </p>
+                                    {entry.hardwareCode && (
+                                      <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground">
+                                        {entry.hardwareCode}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="mt-0.5 text-muted-foreground">
+                                    {entry.city
+                                      ? `${entry.city}${entry.country ? `, ${entry.country}` : ''} · `
+                                      : entry.country
+                                        ? `${entry.country} · `
+                                        : ''}
+                                    {entry.deviceLabel}
+                                  </p>
+                                </div>
+                                <div className="shrink-0 text-right text-muted-foreground tabular-nums">
+                                  <p className="font-medium text-foreground">{entry.hitCount} lượt</p>
+                                  <p className="flex items-center justify-end gap-1">
+                                    <Clock className="h-3 w-3" />
+                                    {formatDateTime(entry.lastSeenAt)}
+                                  </p>
+                                </div>
                               </div>
-                              <div className="shrink-0 text-right text-muted-foreground tabular-nums">
-                                <p className="font-medium text-foreground">{dev.hitCount} lượt</p>
-                                <p>{formatDateTime(dev.lastSeenAt)}</p>
-                              </div>
-                            </div>
-                          ))}
+                            ))}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+                    )}
+                  </div>
+                );
+              }
+            )}
           </div>
         )}
       </div>

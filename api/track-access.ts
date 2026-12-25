@@ -33,6 +33,7 @@ const initAdmin = () => {
 
 const MAX_RECENT_IPS = 20;
 const MAX_RECENT_DEVICES = 10;
+const MAX_IPS_PER_DEVICE = 5;
 
 interface AccessIpEntry {
   ip: string;
@@ -40,6 +41,7 @@ interface AccessIpEntry {
   country?: string;
   deviceLabel: string;
   deviceId: string;
+  hardwareCode?: string;
   firstSeenAt: number;
   lastSeenAt: number;
   hitCount: number;
@@ -47,11 +49,15 @@ interface AccessIpEntry {
 
 interface AccessDeviceEntry {
   deviceId: string;
+  hardwareCode?: string;
+  hardwareSummary?: string;
   deviceLabel: string;
   os: string;
   browser: string;
   deviceType: string;
   lastIp: string;
+  lastCity?: string;
+  ipsSeen?: string[];
   firstSeenAt: number;
   lastSeenAt: number;
   hitCount: number;
@@ -119,6 +125,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     typeof body.deviceId === 'string' && body.deviceId.trim().length > 0
       ? body.deviceId.trim().slice(0, 64)
       : 'unknown_device';
+  const hardwareCode =
+    typeof body.hardwareCode === 'string' && body.hardwareCode.trim().length > 0
+      ? body.hardwareCode.trim().slice(0, 24)
+      : undefined;
+  const hardwareSummary =
+    typeof body.hardwareSummary === 'string' && body.hardwareSummary.trim().length > 0
+      ? body.hardwareSummary.trim().slice(0, 120)
+      : undefined;
   const eventType = body.event === 'login' ? 'login' : 'heartbeat';
 
   const ip = extractClientIp(req);
@@ -151,6 +165,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const reportSnap = await tx.get(reportRef);
       const existing = reportSnap.exists ? reportSnap.data() || {} : {};
 
+      // Server-side 8-second deduplication for identical deviceId + ip
+      if (
+        existing.lastDeviceId === deviceId &&
+        existing.lastIp === ip &&
+        now - (Number(existing.lastSeenAt) || 0) < 8000
+      ) {
+        return;
+      }
+
       const recentIps: AccessIpEntry[] = Array.isArray(existing.recentIps)
         ? [...existing.recentIps]
         : [];
@@ -163,8 +186,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (ipIdx >= 0) {
         recentIps[ipIdx] = {
           ...recentIps[ipIdx],
-          city: city || recentIps[ipIdx].city,
-          country: country || recentIps[ipIdx].country,
+          ...(city ? { city } : {}),
+          ...(country ? { country } : {}),
+          ...(hardwareCode ? { hardwareCode } : {}),
           deviceLabel,
           deviceId,
           lastSeenAt: now,
@@ -175,6 +199,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           ip,
           ...(city ? { city } : {}),
           ...(country ? { country } : {}),
+          ...(hardwareCode ? { hardwareCode } : {}),
           deviceLabel,
           deviceId,
           firstSeenAt: now,
@@ -187,27 +212,45 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         .sort((a, b) => (b.lastSeenAt || 0) - (a.lastSeenAt || 0))
         .slice(0, MAX_RECENT_IPS);
 
-      // Update or add device entry
+      // Update or add hardware device entry
       const devIdx = recentDevices.findIndex((entry) => entry.deviceId === deviceId);
       if (devIdx >= 0) {
+        const prevIpsSeen = Array.isArray(recentDevices[devIdx].ipsSeen)
+          ? recentDevices[devIdx].ipsSeen!
+          : recentDevices[devIdx].lastIp
+            ? [recentDevices[devIdx].lastIp]
+            : [];
+        const mergedIpsSeen = [ip, ...prevIpsSeen.filter((x) => x !== ip)].slice(
+          0,
+          MAX_IPS_PER_DEVICE
+        );
+
         recentDevices[devIdx] = {
           ...recentDevices[devIdx],
+          ...(hardwareCode ? { hardwareCode } : {}),
+          ...(hardwareSummary ? { hardwareSummary } : {}),
           deviceLabel,
           os: osName,
           browser: browserName,
           deviceType,
           lastIp: ip,
+          ...(city ? { lastCity: city } : {}),
+          ipsSeen: mergedIpsSeen,
           lastSeenAt: now,
           hitCount: (Number(recentDevices[devIdx].hitCount) || 1) + 1,
         };
       } else {
         recentDevices.push({
           deviceId,
+          ...(hardwareCode ? { hardwareCode } : {}),
+          ...(hardwareSummary ? { hardwareSummary } : {}),
           deviceLabel,
           os: osName,
           browser: browserName,
           deviceType,
           lastIp: ip,
+          ...(city ? { lastCity: city } : {}),
+          ipsSeen: [ip],
           firstSeenAt: now,
           lastSeenAt: now,
           hitCount: 1,
@@ -219,7 +262,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         .slice(0, MAX_RECENT_DEVICES);
 
       const previousDeviceId = existing.lastDeviceId || null;
-      const isNewSessionSwitch =
+      const isNewMachineSwitch =
         eventType === 'login' && previousDeviceId && previousDeviceId !== deviceId;
 
       tx.set(
@@ -233,13 +276,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           ...(city ? { lastCity: city } : {}),
           ...(country ? { lastCountry: country } : {}),
           lastDeviceId: deviceId,
+          ...(hardwareCode ? { lastHardwareCode: hardwareCode } : {}),
           lastDeviceLabel: deviceLabel,
           lastSeenAt: now,
           recentIps: trimmedIps,
           recentDevices: trimmedDevices,
           totalEvents: (Number(existing.totalEvents) || 0) + 1,
           sessionSwitchCount:
-            (Number(existing.sessionSwitchCount) || 0) + (isNewSessionSwitch ? 1 : 0),
+            (Number(existing.sessionSwitchCount) || 0) + (isNewMachineSwitch ? 1 : 0),
           updatedAt: admin.firestore.FieldValue.serverTimestamp(),
         },
         { merge: true }

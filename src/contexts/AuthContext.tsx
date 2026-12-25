@@ -210,7 +210,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
         setUser(dbUser);
         setLoading(false);
 
-        // Non-blocking IP/device access report (throttled every 30 min on heartbeat)
+        // Single non-blocking IP & hardware device report (deduplicated inside accessReportService)
         void accessReportService.recordAccess(dbUser.sessionId !== sessionId ? 'login' : 'heartbeat');
 
         unsubscribeUser = userService.subscribeToUser(
@@ -262,7 +262,6 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     provider.setCustomParameters({ prompt: 'select_account' });
     try {
       await signInWithPopup(auth, provider);
-      void accessReportService.recordAccess('login');
     } catch (error: any) {
       console.error('Google sign in error:', error);
 
@@ -291,7 +290,6 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   const signInWithEmail = useCallback(async (email: string, password: string) => {
     try {
       await signInWithEmailAndPassword(auth, email, password);
-      void accessReportService.recordAccess('login');
     } catch (error: any) {
       console.error('Email sign in error:', error);
       let message = 'Đăng nhập thất bại.';
