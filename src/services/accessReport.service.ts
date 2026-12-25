@@ -138,8 +138,9 @@ export function getClientHardwareProfile(): ClientHardwareProfile {
   const rawSignature = [
     osFamily,
     `${longSide}x${shortSide}@${dpr}`,
-    `c${cores}`,
-    `m${mem}`,
+    // Omit hardwareConcurrency on iOS so Facebook/Zalo WebView & Safari on the same iPhone produce the exact same ID
+    osFamily === 'iOS' ? 'ios' : `c${cores}`,
+    osFamily === 'iOS' ? 'ios' : `m${mem}`,
     tz,
     gpu.toLowerCase(),
   ].join('|');
@@ -166,18 +167,102 @@ export function getClientHardwareProfile(): ClientHardwareProfile {
 const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
 
 /**
+ * Merges redundant device entries that clearly belong to the same physical machine
+ * (e.g. switching between Facebook/Zalo in-app browser and Safari on the same iPhone at the same IP,
+ * or legacy pre-fingerprint UUID records from the same OS/type/IP).
+ */
+export function mergeSamePhysicalDevices(devices: AccessDeviceEntry[]): AccessDeviceEntry[] {
+  const groups = new Map<string, AccessDeviceEntry>();
+
+  for (const dev of devices) {
+    const isStableHwId = /^(PC|MB)-[0-9A-F]{6}$/.test(dev.deviceId || '');
+    // Merge key: if same OS + deviceType + lastIp, treat browser switches (Facebook -> Safari, Chrome -> Edge) as 1 physical device
+    const mergeKey = dev.lastIp
+      ? `${dev.os || 'unknown'}|${dev.deviceType || 'Desktop'}|${dev.lastIp}`
+      : isStableHwId
+        ? dev.deviceId
+        : `${dev.os || 'unknown'}|${dev.deviceType || 'Desktop'}|${dev.deviceId}`;
+
+    // Also check if an existing group already has the exact same stable hardwareId (same machine on a different IP)
+    let targetKey = mergeKey;
+    if (isStableHwId) {
+      for (const [k, existing] of groups.entries()) {
+        if (existing.deviceId === dev.deviceId) {
+          targetKey = k;
+          break;
+        }
+      }
+    }
+
+    const existing = groups.get(targetKey);
+    if (!existing) {
+      groups.set(targetKey, {
+        ...dev,
+        ipsSeen: Array.isArray(dev.ipsSeen)
+          ? [...dev.ipsSeen]
+          : dev.lastIp
+            ? [dev.lastIp]
+            : [],
+      });
+    } else {
+      const browsers = Array.from(
+        new Set(
+          [existing.browser, dev.browser]
+            .filter(Boolean)
+            .flatMap((b) => b.split(',').map((s) => s.trim()))
+            .filter(Boolean)
+        )
+      ).join(', ');
+
+      const mergedIps = Array.from(
+        new Set([
+          ...(existing.ipsSeen || []),
+          ...(dev.ipsSeen || []),
+          ...(existing.lastIp ? [existing.lastIp] : []),
+          ...(dev.lastIp ? [dev.lastIp] : []),
+        ])
+      );
+
+      const newer = (dev.lastSeenAt || 0) >= (existing.lastSeenAt || 0) ? dev : existing;
+      const olderFirstSeen = Math.min(
+        existing.firstSeenAt || Infinity,
+        dev.firstSeenAt || Infinity
+      );
+
+      groups.set(targetKey, {
+        ...newer,
+        deviceId: isStableHwId ? dev.deviceId : existing.deviceId,
+        hardwareCode: dev.hardwareCode || existing.hardwareCode,
+        hardwareSummary: dev.hardwareSummary || existing.hardwareSummary,
+        browser: browsers || newer.browser,
+        deviceLabel: `${newer.os || existing.os} · ${browsers || newer.browser} (${newer.deviceType || existing.deviceType})`,
+        ipsSeen: mergedIps,
+        firstSeenAt: Number.isFinite(olderFirstSeen) ? olderFirstSeen : newer.lastSeenAt,
+        lastSeenAt: Math.max(existing.lastSeenAt || 0, dev.lastSeenAt || 0),
+        hitCount: (existing.hitCount || 0) + (dev.hitCount || 0),
+      });
+    }
+  }
+
+  return Array.from(groups.values()).sort((a, b) => (b.lastSeenAt || 0) - (a.lastSeenAt || 0));
+}
+
+/**
  * Context-aware shared-account classifier (view-only, never blocks users).
- * - Same 1 hardware machine switching WiFi/4G IPs => Normal
- * - 1 Desktop + 1 Mobile at the same IP/city => Normal
- * - 2+ machines of the same type or active from different IPs/cities => Watch / High
+ * Eliminates false positives from:
+ * - Switching browsers/WebViews on the same phone/PC (Facebook/Zalo -> Safari, Chrome -> Edge)
+ * - Same physical device switching WiFi/4G IPs
+ * - Single IP usage (e.g. home WiFi with laptop + phone)
  */
 export function evaluateAccountRisk(
   ipsInWindow: AccessIpEntry[],
-  devicesInWindow: AccessDeviceEntry[]
+  rawDevicesInWindow: AccessDeviceEntry[]
 ): RiskEvaluation {
+  const devicesInWindow = mergeSamePhysicalDevices(rawDevicesInWindow);
   const ipCount = ipsInWindow.length;
   const deviceCount = devicesInWindow.length;
 
+  // 1. Same 1 physical machine (regardless of how many WiFi/4G IPs it switched)
   if (deviceCount <= 1) {
     if (ipCount >= 2) {
       return {
@@ -191,14 +276,29 @@ export function evaluateAccountRisk(
     };
   }
 
-  if (deviceCount >= 3) {
+  // 2. Single IP across 2 devices (same home WiFi / browser switch) -> Normal
+  if (ipCount <= 1 && deviceCount <= 2) {
     return {
-      risk: 'high',
-      reason: `Phát hiện ${deviceCount} mã máy khác nhau (${ipCount} IP)`,
+      risk: 'normal',
+      reason: 'Cùng 1 địa chỉ IP duy nhất (dùng chung WiFi / đổi trình duyệt)',
     };
   }
 
-  // Exactly 2 distinct hardware devices in window
+  // 3. 3+ distinct physical devices
+  if (deviceCount >= 3) {
+    if (ipCount >= 2) {
+      return {
+        risk: 'high',
+        reason: `Phát hiện ${deviceCount} thiết bị khác nhau từ ${ipCount} IP`,
+      };
+    }
+    return {
+      risk: 'watch',
+      reason: `Phát hiện ${deviceCount} thiết bị khác nhau trên cùng 1 IP`,
+    };
+  }
+
+  // 4. Exactly 2 distinct physical devices across >=2 IPs
   const [d1, d2] = devicesInWindow;
   const sameDeviceCategory =
     (d1.deviceType === 'Desktop' && d2.deviceType === 'Desktop') ||
@@ -225,31 +325,25 @@ export function evaluateAccountRisk(
     };
   }
 
-  if (!sameDeviceCategory && !differentIp) {
-    return {
-      risk: 'normal',
-      reason: '1 máy tính + 1 thiết bị di động cùng mạng WiFi',
-    };
-  }
-
-  if (!sameDeviceCategory && !differentCity && d1.lastCity && d2.lastCity) {
-    return {
-      risk: 'normal',
-      reason: `1 máy tính + 1 di động cùng khu vực (${d1.lastCity})`,
-    };
-  }
-
-  if (sameDeviceCategory) {
+  if (sameDeviceCategory && differentIp) {
     const label = d1.deviceType === 'Desktop' ? 'máy tính' : 'điện thoại/máy tính bảng';
     return {
       risk: 'watch',
-      reason: `Phát hiện 2 ${label} khác nhau đăng nhập`,
+      reason: `2 ${label} khác nhau ở 2 IP khác nhau`,
     };
   }
 
+  if (!sameDeviceCategory && differentCity) {
+    return {
+      risk: 'watch',
+      reason: `1 máy tính + 1 di động ở 2 khu vực khác nhau (${d1.lastCity} & ${d2.lastCity})`,
+    };
+  }
+
+  // 1 Desktop + 1 Mobile in same city (e.g. laptop WiFi + phone 4G) -> Normal
   return {
-    risk: 'watch',
-    reason: '1 máy tính + 1 di động ở 2 IP khác nhau (có thể WiFi + 4G)',
+    risk: 'normal',
+    reason: '1 máy tính + 1 di động (nhiều khả năng WiFi + 4G của cùng học sinh)',
   };
 }
 

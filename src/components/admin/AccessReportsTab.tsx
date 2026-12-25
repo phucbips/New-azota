@@ -17,6 +17,7 @@ import {
 import {
   accessReportService,
   evaluateAccountRisk,
+  mergeSamePhysicalDevices,
   RiskLevel,
   UserAccessReport,
 } from '../../services/accessReport.service';
@@ -103,15 +104,16 @@ export const AccessReportsTab: React.FC = () => {
     return reports
       .map((r) => {
         const ipsInWindow = (r.recentIps || []).filter((entry) => (entry.lastSeenAt || 0) >= cutoff);
-        const devicesInWindow = (r.recentDevices || []).filter(
+        const rawDevicesInWindow = (r.recentDevices || []).filter(
           (entry) => (entry.lastSeenAt || 0) >= cutoff
         );
+        const devicesInWindow = mergeSamePhysicalDevices(rawDevicesInWindow);
 
-        // Identify the earliest known device as the user's primary/familiar device
-        const allDevices = r.recentDevices || [];
+        // Identify the earliest known merged device as the user's primary/familiar device
+        const allMergedDevices = mergeSamePhysicalDevices(r.recentDevices || []);
         let primaryDeviceId: string | null = null;
         let earliestTs = Infinity;
-        allDevices.forEach((d) => {
+        allMergedDevices.forEach((d) => {
           const ts = d.firstSeenAt || d.lastSeenAt || Infinity;
           if (ts < earliestTs) {
             earliestTs = ts;
@@ -121,7 +123,7 @@ export const AccessReportsTab: React.FC = () => {
 
         const ipCount = ipsInWindow.length;
         const deviceCount = devicesInWindow.length;
-        const evaluation = evaluateAccountRisk(ipsInWindow, devicesInWindow);
+        const evaluation = evaluateAccountRisk(ipsInWindow, rawDevicesInWindow);
 
         return {
           report: r,
