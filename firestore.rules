@@ -178,5 +178,12 @@ service cloud.firestore {
       allow create: if request.auth != null && isAdmin();
       allow update, delete: if false;
     }
+
+    // --- COLLECTION: USER ACCESS REPORTS (Giám sát đa IP / dùng chung tài khoản) ---
+    // Chỉ Admin được xem báo cáo. Chỉ ghi từ Vercel Serverless API (Firebase Admin SDK).
+    match /user_access_reports/{userId} {
+      allow read: if request.auth != null && isAdmin();
+      allow write: if false;
+    }
   }
 }

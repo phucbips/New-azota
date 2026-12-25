@@ -19,6 +19,8 @@ import {
   X,
   ArrowUpDown,
   FileText,
+  RotateCw,
+  Loader2,
 } from 'lucide-react';
 import { formatDate, safeString } from '../../lib/formatters';
 import { StudentSupportWidget } from '../../components/student/StudentSupportWidget';
@@ -62,6 +64,9 @@ export const StudentAssignments: React.FC = () => {
 
   const [isFullscreen, setIsFullscreen] = useState(false);
   const fullscreenContainerRef = React.useRef<HTMLDivElement>(null);
+  const [iframeReloadKey, setIframeReloadKey] = useState(0);
+  const [iframeLoading, setIframeLoading] = useState(false);
+  const [iframeSlow, setIframeSlow] = useState(false);
 
   const [theaterMode, setTheaterMode] = useState<boolean>(() => {
     try {
@@ -106,6 +111,40 @@ export const StudentAssignments: React.FC = () => {
     };
     document.addEventListener('fullscreenchange', onFullscreenChange);
     return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
+  }, []);
+
+  // Track iframe load state & surface a gentle slow-load notice without exposing the raw Azota URL
+  const activeEmbedAssignmentId =
+    selectedAssignment && selectedAssignment.type !== 'smart_exam' ? selectedAssignment.id : null;
+
+  useEffect(() => {
+    if (!activeEmbedAssignmentId) {
+      setIframeLoading(false);
+      setIframeSlow(false);
+      return;
+    }
+    setIframeLoading(true);
+    setIframeSlow(false);
+    const slowTimer = setTimeout(() => {
+      setIframeSlow(true);
+    }, 5000);
+    // Fallback hide overlay after 18s in case third-party frame blocks load event propagation
+    const maxTimer = setTimeout(() => {
+      setIframeLoading(false);
+    }, 18000);
+    return () => {
+      clearTimeout(slowTimer);
+      clearTimeout(maxTimer);
+    };
+  }, [activeEmbedAssignmentId, iframeReloadKey]);
+
+  const handleIframeLoad = useCallback(() => {
+    setIframeLoading(false);
+    setIframeSlow(false);
+  }, []);
+
+  const handleReloadIframe = useCallback(() => {
+    setIframeReloadKey((k) => k + 1);
   }, []);
 
   const isLoading = assignmentsLoading || coursesLoading;
@@ -289,6 +328,8 @@ ${embed}
 
       iframe.removeAttribute('width');
       iframe.removeAttribute('height');
+      iframe.setAttribute('loading', 'eager');
+      iframe.setAttribute('referrerpolicy', 'no-referrer-when-downgrade');
       iframe.classList.add('w-full', 'h-full');
 
       return iframe.outerHTML;
@@ -410,6 +451,15 @@ ${embed}
                   </span>
                 </div>
               )}
+              <button
+                type="button"
+                onClick={handleReloadIframe}
+                className={toolbarBtn}
+                title="Tải lại khung đề bài"
+              >
+                <RotateCw className={`h-3.5 w-3.5 ${iframeLoading ? 'animate-spin' : ''}`} />
+                <span className="hidden sm:inline">Tải lại đề</span>
+              </button>
               {isDesktop && (
                 <button
                   type="button"
@@ -479,10 +529,28 @@ ${embed}
                   Thu nhỏ
                 </button>
               )}
+              {iframeLoading && (
+                <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-card/90 p-6 text-center">
+                  <Loader2 className="h-7 w-7 animate-spin text-primary" />
+                  <div className="space-y-1">
+                    <p className="text-sm font-medium text-foreground">Đang tải nội dung bài tập...</p>
+                    {iframeSlow ? (
+                      <p className="max-w-sm text-xs text-muted-foreground">
+                        Hệ thống đề bài đang phản hồi chậm. Bạn có thể bấm nút{' '}
+                        <span className="font-semibold text-foreground">Tải lại đề</span> ở góc trên
+                        hoặc đợi thêm vài giây.
+                      </p>
+                    ) : (
+                      <p className="text-xs text-muted-foreground">Vui lòng đợi trong giây lát.</p>
+                    )}
+                  </div>
+                </div>
+              )}
               {selectedAssignment.type === 'native_code' ? (
                 <iframe
-                  key={`inline-${selectedAssignment.id}`}
+                  key={`inline-${selectedAssignment.id}-${iframeReloadKey}`}
                   srcDoc={embed}
+                  onLoad={handleIframeLoad}
                   className="absolute inset-0 h-full w-full border-none"
                   title={title}
                   sandbox="allow-scripts allow-modals allow-forms allow-popups allow-same-origin"
@@ -490,9 +558,11 @@ ${embed}
               ) : selectedAssignment.type === 'video' ? (
                 <div className="absolute inset-0 flex h-full w-full items-center justify-center bg-black">
                   <iframe
+                    key={`video-${selectedAssignment.id}-${iframeReloadKey}`}
                     src={selectedAssignment.embedUrl
                       .replace('watch?v=', 'embed/')
                       .replace('youtu.be/', 'youtube.com/embed/')}
+                    onLoad={handleIframeLoad}
                     className={
                       theaterActive || isFullscreen
                         ? 'h-full w-full'
@@ -505,12 +575,18 @@ ${embed}
                 </div>
               ) : embed.startsWith('<iframe') ? (
                 <div
+                  key={`embed-html-${selectedAssignment.id}-${iframeReloadKey}`}
+                  onLoadCapture={handleIframeLoad}
                   dangerouslySetInnerHTML={{ __html: embed }}
                   className="absolute inset-0 h-full w-full [&>iframe]:h-full [&>iframe]:w-full [&>iframe]:border-0"
                 />
               ) : (
                 <iframe
+                  key={`embed-url-${selectedAssignment.id}-${iframeReloadKey}`}
                   src={embed}
+                  onLoad={handleIframeLoad}
+                  referrerPolicy="no-referrer-when-downgrade"
+                  loading="eager"
                   className="absolute inset-0 h-full w-full border-0"
                   title={title}
                   allow="fullscreen"
@@ -792,10 +868,7 @@ ${embed}
                   <h2 className="line-clamp-2 text-base font-semibold leading-snug text-foreground transition-colors group-hover:text-primary">
                     <button
                       type="button"
-                      onClick={() => {
-                        setSelectedAssignment(assignment);
-                        handleOpenAssignment(assignment);
-                      }}
+                      onClick={() => handleOpenAssignment(assignment)}
                       className="text-left focus-visible:outline-none focus-visible:underline"
                     >
                       {safeString(assignment.title)}

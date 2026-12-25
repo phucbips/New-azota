@@ -22,6 +22,9 @@ const FinanceTab = lazyWithRetry(() =>
 const StatsTab = lazyWithRetry(() =>
   import('../../components/admin/StatsTab').then((m) => ({ default: m.StatsTab }))
 );
+const AccessReportsTab = lazyWithRetry(() =>
+  import('../../components/admin/AccessReportsTab').then((m) => ({ default: m.AccessReportsTab }))
+);
 
 export const AdminOverview: React.FC = () => {
   const { t } = useTranslation();
@@ -126,7 +129,7 @@ export const AdminOverview: React.FC = () => {
             onValueChange={setActiveTab}
             className="w-full sm:w-auto"
           >
-            <TabsList className="grid w-full grid-cols-3 sm:w-auto bg-muted/60 p-1 rounded-lg">
+            <TabsList className="grid w-full grid-cols-2 sm:grid-cols-4 sm:w-auto bg-muted/60 p-1 rounded-lg">
               <TabsTrigger value="overview" className="rounded-md text-xs font-semibold">
                 Tổng quan
               </TabsTrigger>
@@ -135,6 +138,9 @@ export const AdminOverview: React.FC = () => {
               </TabsTrigger>
               <TabsTrigger value="stats" className="rounded-md text-xs font-semibold">
                 Thống kê
+              </TabsTrigger>
+              <TabsTrigger value="ip_reports" className="rounded-md text-xs font-semibold">
+                Báo cáo IP
               </TabsTrigger>
             </TabsList>
           </Tabs>
@@ -285,6 +291,11 @@ export const AdminOverview: React.FC = () => {
       {activeTab === 'stats' && (
         <Suspense fallback={<Skeleton className="h-96 w-full rounded-xl" />}>
           <StatsTab />
+        </Suspense>
+      )}
+      {activeTab === 'ip_reports' && (
+        <Suspense fallback={<Skeleton className="h-96 w-full rounded-xl" />}>
+          <AccessReportsTab />
         </Suspense>
       )}
     </div>
