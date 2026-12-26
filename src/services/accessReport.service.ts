@@ -105,28 +105,70 @@ function detectOsFamily(): string {
   return 'Other';
 }
 
-function inferAppleDeviceModel(shortSide: number, longSide: number, dpr: number): string {
-  const key = `${shortSide}x${longSide}@${dpr}`;
-  const map: Record<string, string> = {
-    '375x667@200': 'iPhone SE / 8 / 7',
-    '414x736@300': 'iPhone 8 Plus / 7 Plus',
-    '375x812@300': 'iPhone X / XS / 11 Pro / 12-13 mini',
-    '414x896@200': 'iPhone XR / 11',
-    '414x896@300': 'iPhone XS Max / 11 Pro Max',
-    '390x844@300': 'iPhone 12 / 13 / 14',
-    '428x926@300': 'iPhone 12-13 Pro Max / 14 Plus',
-    '393x852@300': 'iPhone 14 Pro / 15 / 15 Pro / 16',
-    '430x932@300': 'iPhone 14-15 Pro Max / 15-16 Plus',
-    '402x874@300': 'iPhone 16 Pro',
-    '440x956@300': 'iPhone 16 Pro Max',
-    '744x1133@200': 'iPad mini',
-    '768x1024@200': 'iPad',
-    '810x1080@200': 'iPad (Gen 7–9)',
-    '820x1180@200': 'iPad Air / iPad Gen 10',
-    '834x1194@200': 'iPad Pro 11"',
-    '1024x1366@200': 'iPad Pro 12.9"',
+function inferAppleDeviceModel(shortSide: number, longSide: number, dpr?: number): string {
+  if (dpr) {
+    const key = `${shortSide}x${longSide}@${dpr}`;
+    const exactMap: Record<string, string> = {
+      '375x667@200': 'iPhone SE / 8 / 7',
+      '414x736@300': 'iPhone 8 Plus / 7 Plus',
+      '375x812@300': 'iPhone X / XS / 11 Pro / 12-13 mini',
+      '414x896@200': 'iPhone XR / 11',
+      '414x896@300': 'iPhone XS Max / 11 Pro Max',
+      '390x844@300': 'iPhone 12 / 13 / 14',
+      '428x926@300': 'iPhone 12-13 Pro Max / 14 Plus',
+      '393x852@300': 'iPhone 14 Pro / 15 / 15 Pro / 16',
+      '430x932@300': 'iPhone 14-15 Pro Max / 15-16 Plus',
+      '402x874@300': 'iPhone 16 Pro',
+      '440x956@300': 'iPhone 16 Pro Max',
+      '744x1133@200': 'iPad mini',
+      '768x1024@200': 'iPad',
+      '810x1080@200': 'iPad (Gen 7–9)',
+      '820x1180@200': 'iPad Air / iPad Gen 10',
+      '834x1194@200': 'iPad Pro 11"',
+      '1024x1366@200': 'iPad Pro 12.9"',
+    };
+    if (exactMap[key]) return exactMap[key];
+  }
+
+  const resKey = `${shortSide}x${longSide}`;
+  const resMap: Record<string, string> = {
+    '375x667': 'iPhone SE / 8 / 7',
+    '414x736': 'iPhone 8 Plus / 7 Plus',
+    '375x812': 'iPhone X / XS / 11 Pro / 12-13 mini',
+    '414x896': 'iPhone XR / 11 / XS Max / 11 Pro Max',
+    '390x844': 'iPhone 12 / 13 / 14',
+    '428x926': 'iPhone 12-13 Pro Max / 14 Plus',
+    '393x852': 'iPhone 14 Pro / 15 / 15 Pro / 16',
+    '430x932': 'iPhone 14-15 Pro Max / 15-16 Plus',
+    '402x874': 'iPhone 16 Pro',
+    '440x956': 'iPhone 16 Pro Max',
+    '744x1133': 'iPad mini',
+    '768x1024': 'iPad',
+    '810x1080': 'iPad (Gen 7–9)',
+    '820x1180': 'iPad Air / iPad Gen 10',
+    '834x1194': 'iPad Pro 11"',
+    '1024x1366': 'iPad Pro 12.9"',
   };
-  return map[key] || (shortSide >= 700 ? 'iPad' : 'iPhone');
+  return resMap[resKey] || (shortSide >= 700 ? 'iPad' : 'iPhone');
+}
+
+/**
+ * Fallback display helper: infers iPhone/iPad model from stored hardwareSummary resolution
+ * (e.g. "812×375 · 4 nhân · Apple GPU") for existing Firestore records created before deviceModel existed.
+ */
+export function resolveDeviceDisplayModel(dev: AccessDeviceEntry): string | undefined {
+  if (dev.deviceModel) return dev.deviceModel;
+  if ((dev.os || '').toLowerCase() === 'ios' && dev.hardwareSummary) {
+    const match = dev.hardwareSummary.match(/(\d{3,4})\s*[×x]\s*(\d{3,4})/);
+    if (match) {
+      const a = parseInt(match[1], 10);
+      const b = parseInt(match[2], 10);
+      if (a > 0 && b > 0) {
+        return inferAppleDeviceModel(Math.min(a, b), Math.max(a, b));
+      }
+    }
+  }
+  return undefined;
 }
 
 export interface ClientHardwareProfile {

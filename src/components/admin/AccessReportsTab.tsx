@@ -18,6 +18,7 @@ import {
   accessReportService,
   evaluateAccountRisk,
   mergeSamePhysicalDevices,
+  resolveDeviceDisplayModel,
   RiskLevel,
   UserAccessReport,
 } from '../../services/accessReport.service';
@@ -173,7 +174,7 @@ export const AccessReportsTab: React.FC = () => {
           (d) =>
             (d.hardwareCode || '').toLowerCase().includes(q) ||
             (d.deviceId || '').toLowerCase().includes(q) ||
-            (d.deviceModel || '').toLowerCase().includes(q) ||
+            (resolveDeviceDisplayModel(d) || '').toLowerCase().includes(q) ||
             (d.hardwareSummary || '').toLowerCase().includes(q)
         );
         if (!matchUser && !matchIp && !matchDevice) return false;
@@ -395,6 +396,7 @@ export const AccessReportsTab: React.FC = () => {
                           <div className="space-y-2">
                             {devicesInWindow.map((dev) => {
                               const isPrimary = primaryDeviceId === dev.deviceId;
+                              const resolvedModel = resolveDeviceDisplayModel(dev);
                               const codeLabel =
                                 dev.hardwareCode ||
                                 (dev.deviceId.includes('-')
@@ -414,7 +416,7 @@ export const AccessReportsTab: React.FC = () => {
                                         {codeLabel}
                                       </span>
                                       <span className="font-semibold text-foreground">
-                                        {dev.deviceModel || dev.deviceLabel}
+                                        {resolvedModel || dev.deviceLabel}
                                       </span>
                                       {isPrimary ? (
                                         <span className="rounded bg-success/10 px-1.5 py-0.5 text-[10px] font-semibold text-success">
@@ -426,7 +428,7 @@ export const AccessReportsTab: React.FC = () => {
                                         </span>
                                       )}
                                     </div>
-                                    {dev.deviceModel && (
+                                    {resolvedModel && (
                                       <p className="mt-0.5 text-muted-foreground">
                                         {dev.deviceLabel}
                                       </p>
