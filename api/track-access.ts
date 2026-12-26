@@ -51,6 +51,7 @@ interface AccessDeviceEntry {
   deviceId: string;
   hardwareCode?: string;
   hardwareSummary?: string;
+  deviceModel?: string;
   deviceLabel: string;
   os: string;
   browser: string;
@@ -133,6 +134,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     typeof body.hardwareSummary === 'string' && body.hardwareSummary.trim().length > 0
       ? body.hardwareSummary.trim().slice(0, 120)
       : undefined;
+  const clientDeviceModel =
+    typeof body.deviceModel === 'string' && body.deviceModel.trim().length > 0
+      ? body.deviceModel.trim().slice(0, 80)
+      : undefined;
 
   const ip = extractClientIp(req);
   const city = decodeHeaderValue(req.headers['x-vercel-ip-city']);
@@ -141,14 +146,24 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   const parser = new UAParser(uaString);
   const osName = parser.getOS().name || 'Khác';
+  const osVersion = parser.getOS().version || '';
   const browserName = parser.getBrowser().name || 'Khác';
-  const rawDeviceType = parser.getDevice().type;
+  const parsedDevice = parser.getDevice();
+  const rawDeviceType = parsedDevice.type;
   const deviceType =
     rawDeviceType === 'mobile'
       ? 'Mobile'
       : rawDeviceType === 'tablet'
         ? 'Tablet'
         : 'Desktop';
+  const uaVendorModel = [parsedDevice.vendor, parsedDevice.model].filter(Boolean).join(' ').trim();
+  const deviceModel =
+    clientDeviceModel ||
+    (uaVendorModel && uaVendorModel.toLowerCase() !== 'apple iphone'
+      ? uaVendorModel
+      : osVersion
+        ? `${osName} ${osVersion}`
+        : undefined);
   const deviceLabel = `${osName} · ${browserName} (${deviceType})`;
 
   const now = Date.now();
@@ -228,6 +243,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           ...recentDevices[devIdx],
           ...(hardwareCode ? { hardwareCode } : {}),
           ...(hardwareSummary ? { hardwareSummary } : {}),
+          ...(deviceModel ? { deviceModel } : {}),
           deviceLabel,
           os: osName,
           browser: browserName,
@@ -243,6 +259,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           deviceId,
           ...(hardwareCode ? { hardwareCode } : {}),
           ...(hardwareSummary ? { hardwareSummary } : {}),
+          ...(deviceModel ? { deviceModel } : {}),
           deviceLabel,
           os: osName,
           browser: browserName,

@@ -17,6 +17,7 @@ export interface AccessDeviceEntry {
   deviceId: string;
   hardwareCode?: string;
   hardwareSummary?: string;
+  deviceModel?: string;
   deviceLabel: string;
   os: string;
   browser: string;
@@ -104,19 +105,44 @@ function detectOsFamily(): string {
   return 'Other';
 }
 
+function inferAppleDeviceModel(shortSide: number, longSide: number, dpr: number): string {
+  const key = `${shortSide}x${longSide}@${dpr}`;
+  const map: Record<string, string> = {
+    '375x667@200': 'iPhone SE / 8 / 7',
+    '414x736@300': 'iPhone 8 Plus / 7 Plus',
+    '375x812@300': 'iPhone X / XS / 11 Pro / 12-13 mini',
+    '414x896@200': 'iPhone XR / 11',
+    '414x896@300': 'iPhone XS Max / 11 Pro Max',
+    '390x844@300': 'iPhone 12 / 13 / 14',
+    '428x926@300': 'iPhone 12-13 Pro Max / 14 Plus',
+    '393x852@300': 'iPhone 14 Pro / 15 / 15 Pro / 16',
+    '430x932@300': 'iPhone 14-15 Pro Max / 15-16 Plus',
+    '402x874@300': 'iPhone 16 Pro',
+    '440x956@300': 'iPhone 16 Pro Max',
+    '744x1133@200': 'iPad mini',
+    '768x1024@200': 'iPad',
+    '810x1080@200': 'iPad (Gen 7–9)',
+    '820x1180@200': 'iPad Air / iPad Gen 10',
+    '834x1194@200': 'iPad Pro 11"',
+    '1024x1366@200': 'iPad Pro 12.9"',
+  };
+  return map[key] || (shortSide >= 700 ? 'iPad' : 'iPhone');
+}
+
 export interface ClientHardwareProfile {
   hardwareId: string;
   hardwareCode: string;
   hardwareSummary: string;
+  deviceModel?: string;
 }
 
 let cachedHardwareProfile: ClientHardwareProfile | null = null;
 
 /**
  * Generates a deterministic hardware signature that stays stable across Incognito tabs,
- * cleared cookies, and WiFi/4G IP switches on the same physical device.
+ * cleared cookies, and WiFi/4G IP switches on the same physical device, plus rich device specs.
  */
-export function getClientHardwareProfile(): ClientHardwareProfile {
+export async function getClientHardwareProfile(): Promise<ClientHardwareProfile> {
   if (cachedHardwareProfile) return cachedHardwareProfile;
 
   const osFamily = detectOsFamily();
@@ -135,10 +161,10 @@ export function getClientHardwareProfile(): ClientHardwareProfile {
       : 'UTC';
   const gpu = getWebGLGpuName();
 
+  // Keep rawSignature 100% compatible with existing hardware hashes
   const rawSignature = [
     osFamily,
     `${longSide}x${shortSide}@${dpr}`,
-    // Omit hardwareConcurrency on iOS so Facebook/Zalo WebView & Safari on the same iPhone produce the exact same ID
     osFamily === 'iOS' ? 'ios' : `c${cores}`,
     osFamily === 'iOS' ? 'ios' : `m${mem}`,
     tz,
@@ -150,15 +176,48 @@ export function getClientHardwareProfile(): ClientHardwareProfile {
   const prefix = isMobileLike ? 'MB' : 'PC';
   const hardwareId = `${prefix}-${shortCode}`;
 
+  // Clean GPU display (strip trailing PCI hex id like "(0x00003EA0")
+  const displayGpu = gpu.replace(/\s*\(0x[0-9a-f]+.*$/i, '').trim();
+
+  // Rich device model detection (Client Hints on Chromium/Android/Windows + iPhone screen table)
+  let deviceModel = '';
+  if (osFamily === 'iOS') {
+    deviceModel = inferAppleDeviceModel(shortSide, longSide, dpr);
+  } else if (typeof navigator !== 'undefined' && (navigator as any).userAgentData?.getHighEntropyValues) {
+    try {
+      const hints = await (navigator as any).userAgentData.getHighEntropyValues([
+        'model',
+        'platformVersion',
+        'architecture',
+        'bitness',
+      ]);
+      if (hints?.model && typeof hints.model === 'string' && hints.model.trim()) {
+        deviceModel = hints.model.trim();
+      } else if (osFamily === 'Windows' && hints?.platformVersion) {
+        const major = parseInt(String(hints.platformVersion).split('.')[0] || '0', 10);
+        const winLabel = major >= 13 ? 'Windows 11' : major > 0 ? 'Windows 10' : 'Windows';
+        const arch = hints.bitness ? ` (${hints.bitness}-bit)` : '';
+        deviceModel = `${winLabel}${arch}`;
+      } else if (osFamily === 'macOS' && hints?.architecture) {
+        deviceModel =
+          hints.architecture === 'arm' ? 'Mac (Apple Silicon)' : `Mac (${hints.architecture})`;
+      }
+    } catch {
+      // Ignore if browser blocks high-entropy client hints
+    }
+  }
+
   const summaryParts: string[] = [];
   if (longSide > 0 && shortSide > 0) summaryParts.push(`${longSide}×${shortSide}`);
   if (cores > 0) summaryParts.push(`${cores} nhân`);
-  if (gpu) summaryParts.push(gpu);
+  if (mem > 0) summaryParts.push(`${mem}GB RAM`);
+  if (displayGpu) summaryParts.push(displayGpu);
 
   cachedHardwareProfile = {
     hardwareId,
     hardwareCode: `#${shortCode}`,
     hardwareSummary: summaryParts.join(' · ') || osFamily,
+    ...(deviceModel ? { deviceModel } : {}),
   };
 
   return cachedHardwareProfile;
@@ -211,6 +270,15 @@ export function mergeSamePhysicalDevices(devices: AccessDeviceEntry[]): AccessDe
       // 3. Same OS + type currently on the exact same IP (e.g. Facebook WebView + Safari, Chrome + Edge)
       if (dev.lastIp && existing.lastIp && dev.lastIp === existing.lastIp) return true;
 
+      // 4. One-time merge for pre-fix truncated GPU summary (e.g. "1280×720 · 8 nhân · Intel(R" -> "1280×720 · 8 nhân · Intel UHD ...")
+      const sA = existing.hardwareSummary || '';
+      const sB = dev.hardwareSummary || '';
+      if ((sA.includes('Intel(R') || sB.includes('Intel(R')) && sA && sB) {
+        const prefixA = sA.split(' · ').slice(0, 2).join(' · ');
+        const prefixB = sB.split(' · ').slice(0, 2).join(' · ');
+        if (prefixA && prefixA === prefixB) return true;
+      }
+
       return false;
     });
 
@@ -239,14 +307,22 @@ export function mergeSamePhysicalDevices(devices: AccessDeviceEntry[]): AccessDe
         dev.firstSeenAt || Infinity
       );
 
-      // Prefer the stable hardware ID & metadata over legacy UUID
-      const primaryMeta = devStable && !existingStable ? dev : existing;
+      // Prefer the stable hardware ID & clean non-truncated metadata over legacy records
+      const preferDev =
+        (devStable && !existingStable) ||
+        Boolean((existing.hardwareSummary || '').includes('Intel(R') && !(dev.hardwareSummary || '').includes('Intel(R'));
+      const primaryMeta = preferDev ? dev : existing;
+      const cleanSummary =
+        !(dev.hardwareSummary || '').includes('Intel(R') && dev.hardwareSummary
+          ? dev.hardwareSummary
+          : existing.hardwareSummary || dev.hardwareSummary;
 
       mergedList[matchIndex] = {
         ...newer,
         deviceId: primaryMeta.deviceId,
-        hardwareCode: dev.hardwareCode || existing.hardwareCode,
-        hardwareSummary: dev.hardwareSummary || existing.hardwareSummary,
+        hardwareCode: primaryMeta.hardwareCode || dev.hardwareCode || existing.hardwareCode,
+        hardwareSummary: cleanSummary,
+        deviceModel: dev.deviceModel || existing.deviceModel,
         browser: browsers || newer.browser,
         deviceLabel: `${newer.os || existing.os} · ${browsers || newer.browser} (${newer.deviceType || existing.deviceType})`,
         ipsSeen: mergedIps,
@@ -408,7 +484,7 @@ class AccessReportService {
 
     try {
       const idToken = await currentUser.getIdToken();
-      const hw = getClientHardwareProfile();
+      const hw = await getClientHardwareProfile();
 
       const res = await fetch('/api/track-access', {
         method: 'POST',
@@ -420,6 +496,7 @@ class AccessReportService {
           deviceId: hw.hardwareId,
           hardwareCode: hw.hardwareCode,
           hardwareSummary: hw.hardwareSummary,
+          deviceModel: hw.deviceModel,
           event,
         }),
       });

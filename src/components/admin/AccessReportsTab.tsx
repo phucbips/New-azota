@@ -173,6 +173,7 @@ export const AccessReportsTab: React.FC = () => {
           (d) =>
             (d.hardwareCode || '').toLowerCase().includes(q) ||
             (d.deviceId || '').toLowerCase().includes(q) ||
+            (d.deviceModel || '').toLowerCase().includes(q) ||
             (d.hardwareSummary || '').toLowerCase().includes(q)
         );
         if (!matchUser && !matchIp && !matchDevice) return false;
@@ -413,7 +414,7 @@ export const AccessReportsTab: React.FC = () => {
                                         {codeLabel}
                                       </span>
                                       <span className="font-semibold text-foreground">
-                                        {dev.deviceLabel}
+                                        {dev.deviceModel || dev.deviceLabel}
                                       </span>
                                       {isPrimary ? (
                                         <span className="rounded bg-success/10 px-1.5 py-0.5 text-[10px] font-semibold text-success">
@@ -425,10 +426,26 @@ export const AccessReportsTab: React.FC = () => {
                                         </span>
                                       )}
                                     </div>
-                                    {dev.hardwareSummary && (
-                                      <p className="mt-1 text-muted-foreground">
-                                        Cấu hình: {dev.hardwareSummary}
+                                    {dev.deviceModel && (
+                                      <p className="mt-0.5 text-muted-foreground">
+                                        {dev.deviceLabel}
                                       </p>
+                                    )}
+                                    {dev.hardwareSummary && (
+                                      <div className="mt-1.5 flex flex-wrap gap-1">
+                                        {dev.hardwareSummary
+                                          .replace(/\s*\(0x[0-9a-f]+.*$/i, '')
+                                          .split(' · ')
+                                          .filter(Boolean)
+                                          .map((chip, idx) => (
+                                            <span
+                                              key={idx}
+                                              className="rounded border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] text-foreground/85"
+                                            >
+                                              {chip}
+                                            </span>
+                                          ))}
+                                      </div>
                                     )}
                                     <p className="mt-0.5 font-mono text-muted-foreground">
                                       IP cuối: {dev.lastIp}
