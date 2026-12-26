@@ -133,7 +133,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     typeof body.hardwareSummary === 'string' && body.hardwareSummary.trim().length > 0
       ? body.hardwareSummary.trim().slice(0, 120)
       : undefined;
-  const eventType = body.event === 'login' ? 'login' : 'heartbeat';
 
   const ip = extractClientIp(req);
   const city = decodeHeaderValue(req.headers['x-vercel-ip-city']);
@@ -262,8 +261,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         .slice(0, MAX_RECENT_DEVICES);
 
       const previousDeviceId = existing.lastDeviceId || null;
+      const isLegacyToHardwareUpgrade =
+        Boolean(previousDeviceId) &&
+        !/^(PC|MB)-[0-9A-F]{6}$/.test(previousDeviceId) &&
+        /^(PC|MB)-[0-9A-F]{6}$/.test(deviceId) &&
+        existing.lastIp === ip;
       const isNewMachineSwitch =
-        eventType === 'login' && previousDeviceId && previousDeviceId !== deviceId;
+        Boolean(previousDeviceId) &&
+        previousDeviceId !== deviceId &&
+        !isLegacyToHardwareUpgrade;
 
       tx.set(
         reportRef,

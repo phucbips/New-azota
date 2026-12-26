@@ -81,11 +81,11 @@ function getWebGLGpuName(): string {
     if (!debugInfo) return '';
     const rawRenderer = String(gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) || '');
     if (!rawRenderer) return '';
-    // Simplify ANGLE(...) strings into concise readable GPU names
-    const angleMatch = rawRenderer.match(/ANGLE\s*\([^,]+,\s*([^,)]+)/i);
-    const cleaned = (angleMatch ? angleMatch[1] : rawRenderer)
+    // Remove trademark tokens first so ANGLE(..., Intel(R) UHD ...) doesn't stop at the ')' in (R)
+    const normalized = rawRenderer.replace(/\(R\)|\(TM\)/gi, '');
+    const angleMatch = normalized.match(/ANGLE\s*\([^,]+,\s*([^,)]+)/i);
+    const cleaned = (angleMatch ? angleMatch[1] : normalized)
       .replace(/Direct3D\d+.*$/i, '')
-      .replace(/\(R\)|\(TM\)/gi, '')
       .replace(/\s+/g, ' ')
       .trim();
     return cleaned.slice(0, 48);
@@ -172,39 +172,57 @@ const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
  * or legacy pre-fingerprint UUID records from the same OS/type/IP).
  */
 export function mergeSamePhysicalDevices(devices: AccessDeviceEntry[]): AccessDeviceEntry[] {
-  const groups = new Map<string, AccessDeviceEntry>();
+  const isStableId = (id?: string) => /^(PC|MB)-[0-9A-F]{6}$/.test(id || '');
+  const getDeviceIpSet = (d: AccessDeviceEntry) =>
+    new Set([...(Array.isArray(d.ipsSeen) ? d.ipsSeen : []), ...(d.lastIp ? [d.lastIp] : [])]);
 
-  for (const dev of devices) {
-    const isStableHwId = /^(PC|MB)-[0-9A-F]{6}$/.test(dev.deviceId || '');
-    // Merge key: if same OS + deviceType + lastIp, treat browser switches (Facebook -> Safari, Chrome -> Edge) as 1 physical device
-    const mergeKey = dev.lastIp
-      ? `${dev.os || 'unknown'}|${dev.deviceType || 'Desktop'}|${dev.lastIp}`
-      : isStableHwId
-        ? dev.deviceId
-        : `${dev.os || 'unknown'}|${dev.deviceType || 'Desktop'}|${dev.deviceId}`;
+  // Process stable hardware fingerprints first so legacy UUIDs merge into them cleanly
+  const ordered = [...devices].sort((a, b) => {
+    const stableDiff = Number(isStableId(b.deviceId)) - Number(isStableId(a.deviceId));
+    if (stableDiff !== 0) return stableDiff;
+    return (b.lastSeenAt || 0) - (a.lastSeenAt || 0);
+  });
 
-    // Also check if an existing group already has the exact same stable hardwareId (same machine on a different IP)
-    let targetKey = mergeKey;
-    if (isStableHwId) {
-      for (const [k, existing] of groups.entries()) {
-        if (existing.deviceId === dev.deviceId) {
-          targetKey = k;
-          break;
-        }
+  const mergedList: AccessDeviceEntry[] = [];
+
+  for (const dev of ordered) {
+    const devStable = isStableId(dev.deviceId);
+    const devIps = getDeviceIpSet(dev);
+
+    const matchIndex = mergedList.findIndex((existing) => {
+      // 1. Exact same stable hardware fingerprint
+      if (devStable && existing.deviceId === dev.deviceId) return true;
+
+      // Must be same OS and device category to merge across browser/legacy IDs
+      if (
+        (existing.os || 'unknown') !== (dev.os || 'unknown') ||
+        (existing.deviceType || 'Desktop') !== (dev.deviceType || 'Desktop')
+      ) {
+        return false;
       }
-    }
 
-    const existing = groups.get(targetKey);
-    if (!existing) {
-      groups.set(targetKey, {
+      const existingStable = isStableId(existing.deviceId);
+      const existingIps = getDeviceIpSet(existing);
+      const hasOverlappingIp = Array.from(devIps).some((ip) => existingIps.has(ip));
+
+      // 2. Legacy UUID record shares any IP with a device of the same OS & type (e.g. #fcdb -> #5D4E13)
+      if ((!devStable || !existingStable) && hasOverlappingIp) return true;
+
+      // 3. Same OS + type currently on the exact same IP (e.g. Facebook WebView + Safari, Chrome + Edge)
+      if (dev.lastIp && existing.lastIp && dev.lastIp === existing.lastIp) return true;
+
+      return false;
+    });
+
+    if (matchIndex < 0) {
+      mergedList.push({
         ...dev,
-        ipsSeen: Array.isArray(dev.ipsSeen)
-          ? [...dev.ipsSeen]
-          : dev.lastIp
-            ? [dev.lastIp]
-            : [],
+        ipsSeen: Array.from(devIps),
       });
     } else {
+      const existing = mergedList[matchIndex];
+      const existingStable = isStableId(existing.deviceId);
+
       const browsers = Array.from(
         new Set(
           [existing.browser, dev.browser]
@@ -214,24 +232,19 @@ export function mergeSamePhysicalDevices(devices: AccessDeviceEntry[]): AccessDe
         )
       ).join(', ');
 
-      const mergedIps = Array.from(
-        new Set([
-          ...(existing.ipsSeen || []),
-          ...(dev.ipsSeen || []),
-          ...(existing.lastIp ? [existing.lastIp] : []),
-          ...(dev.lastIp ? [dev.lastIp] : []),
-        ])
-      );
-
+      const mergedIps = Array.from(new Set([...getDeviceIpSet(existing), ...devIps]));
       const newer = (dev.lastSeenAt || 0) >= (existing.lastSeenAt || 0) ? dev : existing;
       const olderFirstSeen = Math.min(
         existing.firstSeenAt || Infinity,
         dev.firstSeenAt || Infinity
       );
 
-      groups.set(targetKey, {
+      // Prefer the stable hardware ID & metadata over legacy UUID
+      const primaryMeta = devStable && !existingStable ? dev : existing;
+
+      mergedList[matchIndex] = {
         ...newer,
-        deviceId: isStableHwId ? dev.deviceId : existing.deviceId,
+        deviceId: primaryMeta.deviceId,
         hardwareCode: dev.hardwareCode || existing.hardwareCode,
         hardwareSummary: dev.hardwareSummary || existing.hardwareSummary,
         browser: browsers || newer.browser,
@@ -240,11 +253,11 @@ export function mergeSamePhysicalDevices(devices: AccessDeviceEntry[]): AccessDe
         firstSeenAt: Number.isFinite(olderFirstSeen) ? olderFirstSeen : newer.lastSeenAt,
         lastSeenAt: Math.max(existing.lastSeenAt || 0, dev.lastSeenAt || 0),
         hitCount: (existing.hitCount || 0) + (dev.hitCount || 0),
-      });
+      };
     }
   }
 
-  return Array.from(groups.values()).sort((a, b) => (b.lastSeenAt || 0) - (a.lastSeenAt || 0));
+  return mergedList.sort((a, b) => (b.lastSeenAt || 0) - (a.lastSeenAt || 0));
 }
 
 /**
@@ -303,6 +316,18 @@ export function evaluateAccountRisk(
   const sameDeviceCategory =
     (d1.deviceType === 'Desktop' && d2.deviceType === 'Desktop') ||
     (d1.deviceType !== 'Desktop' && d2.deviceType !== 'Desktop');
+
+  const d1Ips = new Set([...(d1.ipsSeen || []), ...(d1.lastIp ? [d1.lastIp] : [])]);
+  const d2Ips = new Set([...(d2.ipsSeen || []), ...(d2.lastIp ? [d2.lastIp] : [])]);
+  const sharedIp = Array.from(d1Ips).find((ip) => d2Ips.has(ip));
+
+  // If 1 Desktop + 1 Mobile have shared the same home WiFi IP (even if the phone later switched to 4G), it's the same student
+  if (!sameDeviceCategory && sharedIp) {
+    return {
+      risk: 'normal',
+      reason: `1 máy tính + 1 di động cùng mạng WiFi (${sharedIp})`,
+    };
+  }
 
   const timeGapMs = Math.abs((d1.lastSeenAt || 0) - (d2.lastSeenAt || 0));
   const differentIp = Boolean(d1.lastIp && d2.lastIp && d1.lastIp !== d2.lastIp);
