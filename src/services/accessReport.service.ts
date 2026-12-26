@@ -105,70 +105,48 @@ function detectOsFamily(): string {
   return 'Other';
 }
 
-function inferAppleDeviceModel(shortSide: number, longSide: number, dpr?: number): string {
-  if (dpr) {
-    const key = `${shortSide}x${longSide}@${dpr}`;
-    const exactMap: Record<string, string> = {
-      '375x667@200': 'iPhone SE / 8 / 7',
-      '414x736@300': 'iPhone 8 Plus / 7 Plus',
-      '375x812@300': 'iPhone X / XS / 11 Pro / 12-13 mini',
-      '414x896@200': 'iPhone XR / 11',
-      '414x896@300': 'iPhone XS Max / 11 Pro Max',
-      '390x844@300': 'iPhone 12 / 13 / 14',
-      '428x926@300': 'iPhone 12-13 Pro Max / 14 Plus',
-      '393x852@300': 'iPhone 14 Pro / 15 / 15 Pro / 16',
-      '430x932@300': 'iPhone 14-15 Pro Max / 15-16 Plus',
-      '402x874@300': 'iPhone 16 Pro',
-      '440x956@300': 'iPhone 16 Pro Max',
-      '744x1133@200': 'iPad mini',
-      '768x1024@200': 'iPad',
-      '810x1080@200': 'iPad (Gen 7–9)',
-      '820x1180@200': 'iPad Air / iPad Gen 10',
-      '834x1194@200': 'iPad Pro 11"',
-      '1024x1366@200': 'iPad Pro 12.9"',
-    };
-    if (exactMap[key]) return exactMap[key];
-  }
+function getIosVersionLabel(): string {
+  if (typeof navigator === 'undefined') return '';
+  const match = (navigator.userAgent || '').match(/OS\s+(\d+)[._](\d+)/i);
+  return match ? `iOS ${match[1]}.${match[2]}` : '';
+}
 
-  const resKey = `${shortSide}x${longSide}`;
-  const resMap: Record<string, string> = {
-    '375x667': 'iPhone SE / 8 / 7',
-    '414x736': 'iPhone 8 Plus / 7 Plus',
-    '375x812': 'iPhone X / XS / 11 Pro / 12-13 mini',
-    '414x896': 'iPhone XR / 11 / XS Max / 11 Pro Max',
-    '390x844': 'iPhone 12 / 13 / 14',
-    '428x926': 'iPhone 12-13 Pro Max / 14 Plus',
-    '393x852': 'iPhone 14 Pro / 15 / 15 Pro / 16',
-    '430x932': 'iPhone 14-15 Pro Max / 15-16 Plus',
+function inferAppleDeviceModel(shortSide: number, longSide: number, includeIosVer = false): string {
+  // Only return a specific model name when the screen size uniquely identifies that device
+  const uniqueMap: Record<string, string> = {
     '402x874': 'iPhone 16 Pro',
     '440x956': 'iPhone 16 Pro Max',
     '744x1133': 'iPad mini',
-    '768x1024': 'iPad',
-    '810x1080': 'iPad (Gen 7–9)',
-    '820x1180': 'iPad Air / iPad Gen 10',
     '834x1194': 'iPad Pro 11"',
     '1024x1366': 'iPad Pro 12.9"',
   };
-  return resMap[resKey] || (shortSide >= 700 ? 'iPad' : 'iPhone');
+  const resKey = `${shortSide}x${longSide}`;
+  const iosVer = includeIosVer ? getIosVersionLabel() : '';
+  if (uniqueMap[resKey]) {
+    return iosVer ? `${uniqueMap[resKey]} (${iosVer})` : uniqueMap[resKey];
+  }
+  const base = shortSide >= 700 ? 'iPad' : 'iPhone';
+  return iosVer ? `${base} (${iosVer})` : base;
 }
 
 /**
- * Fallback display helper: infers iPhone/iPad model from stored hardwareSummary resolution
- * (e.g. "812×375 · 4 nhân · Apple GPU") for existing Firestore records created before deviceModel existed.
+ * Fallback display helper: formats clean iPhone/iPad label for stored iOS records
+ * (and simplifies any earlier multi-model slash guesses into a crisp label).
  */
 export function resolveDeviceDisplayModel(dev: AccessDeviceEntry): string | undefined {
-  if (dev.deviceModel) return dev.deviceModel;
+  if (dev.deviceModel && !dev.deviceModel.includes(' / ')) return dev.deviceModel;
   if ((dev.os || '').toLowerCase() === 'ios' && dev.hardwareSummary) {
     const match = dev.hardwareSummary.match(/(\d{3,4})\s*[×x]\s*(\d{3,4})/);
     if (match) {
       const a = parseInt(match[1], 10);
       const b = parseInt(match[2], 10);
       if (a > 0 && b > 0) {
-        return inferAppleDeviceModel(Math.min(a, b), Math.max(a, b));
+        return inferAppleDeviceModel(Math.min(a, b), Math.max(a, b), false);
       }
     }
+    return 'iPhone';
   }
-  return undefined;
+  return dev.deviceModel;
 }
 
 export interface ClientHardwareProfile {
@@ -224,7 +202,7 @@ export async function getClientHardwareProfile(): Promise<ClientHardwareProfile>
   // Rich device model detection (Client Hints on Chromium/Android/Windows + iPhone screen table)
   let deviceModel = '';
   if (osFamily === 'iOS') {
-    deviceModel = inferAppleDeviceModel(shortSide, longSide, dpr);
+    deviceModel = inferAppleDeviceModel(shortSide, longSide, true);
   } else if (typeof navigator !== 'undefined' && (navigator as any).userAgentData?.getHighEntropyValues) {
     try {
       const hints = await (navigator as any).userAgentData.getHighEntropyValues([
