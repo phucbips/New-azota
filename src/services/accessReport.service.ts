@@ -290,10 +290,11 @@ export function mergeSamePhysicalDevices(devices: AccessDeviceEntry[]): AccessDe
       // 3. Same OS + type currently on the exact same IP (e.g. Facebook WebView + Safari, Chrome + Edge)
       if (dev.lastIp && existing.lastIp && dev.lastIp === existing.lastIp) return true;
 
-      // 4. One-time merge for pre-fix truncated GPU summary (e.g. "1280×720 · 8 nhân · Intel(R" -> "1280×720 · 8 nhân · Intel UHD ...")
+      // 4. One-time merge for ANY pre-fix truncated GPU summary (Intel(R, Adreno (TM, Radeon (TM, NVIDIA(R, or unclosed '(')
       const sA = existing.hardwareSummary || '';
       const sB = dev.hardwareSummary || '';
-      if ((sA.includes('Intel(R') || sB.includes('Intel(R')) && sA && sB) {
+      const hasTruncatedGpu = (s: string) => /\((?:R|TM)\b/i.test(s) || (s.includes('(') && !s.includes(')'));
+      if ((hasTruncatedGpu(sA) || hasTruncatedGpu(sB)) && sA && sB) {
         const prefixA = sA.split(' · ').slice(0, 2).join(' · ');
         const prefixB = sB.split(' · ').slice(0, 2).join(' · ');
         if (prefixA && prefixA === prefixB) return true;
@@ -328,12 +329,14 @@ export function mergeSamePhysicalDevices(devices: AccessDeviceEntry[]): AccessDe
       );
 
       // Prefer the stable hardware ID & clean non-truncated metadata over legacy records
+      const isTruncated = (s?: string) =>
+        Boolean(s && (/\((?:R|TM)\b/i.test(s) || (s.includes('(') && !s.includes(')'))));
       const preferDev =
         (devStable && !existingStable) ||
-        Boolean((existing.hardwareSummary || '').includes('Intel(R') && !(dev.hardwareSummary || '').includes('Intel(R'));
+        Boolean(isTruncated(existing.hardwareSummary) && !isTruncated(dev.hardwareSummary));
       const primaryMeta = preferDev ? dev : existing;
       const cleanSummary =
-        !(dev.hardwareSummary || '').includes('Intel(R') && dev.hardwareSummary
+        !isTruncated(dev.hardwareSummary) && dev.hardwareSummary
           ? dev.hardwareSummary
           : existing.hardwareSummary || dev.hardwareSummary;
 
