@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import {
   TrendingUp,
   TrendingDown,
@@ -13,6 +14,10 @@ import {
   Calendar,
   AlertCircle,
   X,
+  Clock,
+  ChevronDown,
+  ChevronUp,
+  ExternalLink,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -31,8 +36,9 @@ import {
   PRE_NOV_BATCH_ID,
   resolveTransactionBatchId,
   getTransactionDateMs,
+  toMillisSafe,
 } from '../../services/finance.service';
-import { orderService, Order } from '../../services/order.service';
+import { orderService, Order, getOrderCourseIds } from '../../services/order.service';
 import { useAuth } from '../../hooks/useAuth';
 import { toast } from 'sonner';
 
@@ -71,6 +77,7 @@ export const FinanceTab: React.FC = () => {
   const [batchSaving, setBatchSaving] = useState(false);
 
   const [confirmCloseBatch, setConfirmCloseBatch] = useState<SalesBatch | null>(null);
+  const [showUnpaidPanel, setShowUnpaidPanel] = useState(false);
 
   useEffect(() => {
     const unsubTx = financeService.subscribeToTransactions((data) => {
@@ -193,6 +200,113 @@ export const FinanceTab: React.FC = () => {
   const totalExpense = timeFiltered
     .filter((t) => t.type === 'expense')
     .reduce((s, t) => s + Number(t.amount || 0), 0);
+
+  // Projected Revenue: Actual income + deduplicated unpaid orders (pay_later + pending) in selected batch & timePeriod
+  const projectedStats = useMemo(() => {
+    const startMs = (() => {
+      if (timePeriod === 'all') return 0;
+      const now = new Date();
+      const start = new Date();
+      if (timePeriod === 'today') {
+        start.setHours(0, 0, 0, 0);
+      } else if (timePeriod === 'week') {
+        start.setDate(now.getDate() - now.getDay());
+        start.setHours(0, 0, 0, 0);
+      } else if (timePeriod === 'month') {
+        start.setDate(1);
+        start.setHours(0, 0, 0, 0);
+      }
+      return start.getTime();
+    })();
+
+    const matchesSelection = (o: Order) => {
+      const orderMs = toMillisSafe(o.createdAt);
+      if (startMs > 0 && orderMs < startMs) return false;
+      if (!selectedBatchId || selectedBatchId === 'all_batches') return true;
+      const resolvedBatch = resolveTransactionBatchId(
+        {
+          id: o.id,
+          type: 'income',
+          category: 'course_revenue',
+          amount: Number(o.amount || 0),
+          description: '',
+          createdBy: o.userId,
+          createdAt: o.createdAt,
+        },
+        batches
+      );
+      return resolvedBatch === selectedBatchId;
+    };
+
+    // Track courses already covered by paid or pay_later orders per user so stale pending drafts are excluded
+    const settledUserCourses = new Set<string>();
+    orders.forEach((o) => {
+      if (o.status === 'paid' || o.status === 'pay_later') {
+        const uid = o.userId || o.userEmail || '';
+        getOrderCourseIds(o).forEach((cid) => {
+          if (uid && cid) settledUserCourses.add(`${uid}::${cid}`);
+        });
+      }
+    });
+
+    const payLaterOrders: Order[] = [];
+    const rawPendingOrders: Order[] = [];
+
+    orders.forEach((o) => {
+      if (Number(o.amount || 0) <= 0) return;
+      if (!matchesSelection(o)) return;
+      if (o.status === 'pay_later') {
+        payLaterOrders.push(o);
+      } else if (o.status === 'pending') {
+        rawPendingOrders.push(o);
+      }
+    });
+
+    // Deduplicate pending orders: keep only the newest pending order per (userId + sorted courseIds)
+    // and skip any pending order whose courses are all already settled (paid / pay_later)
+    const sortedPending = [...rawPendingOrders].sort(
+      (a, b) => toMillisSafe(b.createdAt) - toMillisSafe(a.createdAt)
+    );
+    const seenPendingKeys = new Set<string>();
+    const pendingOrders: Order[] = [];
+    let skippedDuplicatePending = 0;
+
+    for (const o of sortedPending) {
+      const uid = o.userId || o.userEmail || o.id;
+      const cids = getOrderCourseIds(o).sort();
+      const allAlreadySettled =
+        cids.length > 0 && cids.every((cid) => settledUserCourses.has(`${uid}::${cid}`));
+      if (allAlreadySettled) {
+        skippedDuplicatePending++;
+        continue;
+      }
+      const dedupKey = `${uid}::${cids.join(',') || o.amount}`;
+      if (seenPendingKeys.has(dedupKey)) {
+        skippedDuplicatePending++;
+        continue;
+      }
+      seenPendingKeys.add(dedupKey);
+      pendingOrders.push(o);
+    }
+
+    const payLaterAmount = payLaterOrders.reduce((s, o) => s + Number(o.amount || 0), 0);
+    const pendingAmount = pendingOrders.reduce((s, o) => s + Number(o.amount || 0), 0);
+    const unpaidTotal = payLaterAmount + pendingAmount;
+    const unpaidOrders = [...payLaterOrders, ...pendingOrders].sort(
+      (a, b) => toMillisSafe(b.createdAt) - toMillisSafe(a.createdAt)
+    );
+
+    return {
+      payLaterOrders,
+      pendingOrders,
+      payLaterAmount,
+      pendingAmount,
+      unpaidTotal,
+      projectedIncome: totalIncome + unpaidTotal,
+      unpaidOrders,
+      skippedDuplicatePending,
+    };
+  }, [orders, batches, selectedBatchId, timePeriod, totalIncome]);
 
   const formatPrice = (price: number) =>
     new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(price);
@@ -700,36 +814,85 @@ export const FinanceTab: React.FC = () => {
       )}
 
       {/* KPI Summary Cards for Selected Batch */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        <div className="rounded-xl border border-border bg-card p-6">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 sm:gap-5">
+        <div className="rounded-xl border border-border bg-card p-5">
           <div className="flex items-center gap-3 mb-3">
             <div className="p-2 bg-success/10 rounded-lg">
               <TrendingUp className="h-5 w-5 text-success" />
             </div>
             <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Tổng thu ({currentBatch ? currentBatch.name : 'Đang chọn'})
+              Tổng thu thực tế
             </span>
           </div>
-          <p className="text-2xl font-semibold text-success">
+          <p className="text-2xl font-semibold text-success tabular-nums">
             {formatPrice(totalIncome)}
+          </p>
+          <p className="mt-1.5 text-[11px] text-muted-foreground truncate">
+            {currentBatch ? currentBatch.name : 'Đang chọn'}
           </p>
         </div>
 
-        <div className="rounded-xl border border-border bg-card p-6">
+        <button
+          type="button"
+          onClick={() => setShowUnpaidPanel((v) => !v)}
+          className={`rounded-xl border bg-card p-5 text-left transition-colors ${
+            showUnpaidPanel
+              ? 'border-warning ring-1 ring-warning/40'
+              : 'border-border hover:border-warning/50'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="p-2 bg-warning/10 rounded-lg shrink-0">
+                <Clock className="h-5 w-5 text-warning" />
+              </div>
+              <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground truncate">
+                Doanh thu dự kiến
+              </span>
+            </div>
+            {showUnpaidPanel ? (
+              <ChevronUp className="h-4 w-4 text-muted-foreground shrink-0" />
+            ) : (
+              <ChevronDown className="h-4 w-4 text-muted-foreground shrink-0" />
+            )}
+          </div>
+          <p className="text-2xl font-semibold text-foreground tabular-nums">
+            {formatPrice(projectedStats.projectedIncome)}
+          </p>
+          <div className="mt-2 space-y-0.5 text-[11px] text-muted-foreground tabular-nums">
+            <p className="flex items-center justify-between gap-2">
+              <span>Trả sau ({projectedStats.payLaterOrders.length} đơn):</span>
+              <span className="font-semibold text-warning">
+                +{formatPrice(projectedStats.payLaterAmount)}
+              </span>
+            </p>
+            <p className="flex items-center justify-between gap-2">
+              <span>Chờ TT ({projectedStats.pendingOrders.length} đơn):</span>
+              <span className="font-medium text-foreground/80">
+                +{formatPrice(projectedStats.pendingAmount)}
+              </span>
+            </p>
+          </div>
+        </button>
+
+        <div className="rounded-xl border border-border bg-card p-5">
           <div className="flex items-center gap-3 mb-3">
             <div className="p-2 bg-destructive/10 rounded-lg">
               <TrendingDown className="h-5 w-5 text-destructive" />
             </div>
             <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Tổng chi ({currentBatch ? currentBatch.name : 'Đang chọn'})
+              Tổng chi
             </span>
           </div>
-          <p className="text-2xl font-semibold text-destructive">
+          <p className="text-2xl font-semibold text-destructive tabular-nums">
             {formatPrice(totalExpense)}
+          </p>
+          <p className="mt-1.5 text-[11px] text-muted-foreground truncate">
+            {currentBatch ? currentBatch.name : 'Đang chọn'}
           </p>
         </div>
 
-        <div className="rounded-xl border border-border bg-card p-6">
+        <div className="rounded-xl border border-border bg-card p-5">
           <div className="flex items-center gap-3 mb-3">
             <div className="p-2 bg-primary/10 rounded-lg">
               <Wallet className="h-5 w-5 text-primary" />
@@ -739,14 +902,112 @@ export const FinanceTab: React.FC = () => {
             </span>
           </div>
           <p
-            className={`text-2xl font-semibold ${
+            className={`text-2xl font-semibold tabular-nums ${
               totalIncome - totalExpense >= 0 ? 'text-primary' : 'text-destructive'
             }`}
           >
             {formatPrice(totalIncome - totalExpense)}
           </p>
+          <p className="mt-1.5 text-[11px] text-muted-foreground">
+            Tính trên doanh thu đã thực thu
+          </p>
         </div>
       </div>
+
+      {/* Expandable Unpaid Orders Breakdown */}
+      {showUnpaidPanel && (
+        <div className="rounded-xl border border-warning/30 bg-card p-5 space-y-3 animate-in fade-in duration-200 motion-reduce:animate-none">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
+            <div>
+              <h3 className="text-sm font-semibold text-foreground">
+                Chi tiết đơn chưa thanh toán ({projectedStats.unpaidOrders.length} đơn ·{' '}
+                {formatPrice(projectedStats.unpaidTotal)})
+              </h3>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Gồm {projectedStats.payLaterOrders.length} đơn trả sau và{' '}
+                {projectedStats.pendingOrders.length} đơn chờ chuyển khoản
+                {projectedStats.skippedDuplicatePending > 0
+                  ? ` (đã tự động lọc bỏ ${projectedStats.skippedDuplicatePending} đơn nháp trùng hoặc đã thanh toán)`
+                  : ''}
+                .
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <Link
+                to="/admin/orders"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-semibold text-foreground hover:bg-muted transition-colors"
+              >
+                Mở Quản lý Đơn hàng
+                <ExternalLink className="h-3.5 w-3.5" />
+              </Link>
+              <button
+                type="button"
+                onClick={() => setShowUnpaidPanel(false)}
+                aria-label="Đóng danh sách đơn chưa thanh toán"
+                className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          {projectedStats.unpaidOrders.length === 0 ? (
+            <p className="py-6 text-center text-xs text-muted-foreground">
+              Không có đơn hàng chưa thanh toán nào trong đợt/khung thời gian đang chọn.
+            </p>
+          ) : (
+            <div className="max-h-72 overflow-y-auto divide-y divide-border">
+              {projectedStats.unpaidOrders.map((ord) => {
+                const courseNames =
+                  Array.isArray(ord.items) && ord.items.length > 0
+                    ? ord.items.map((i) => i.courseTitle).join(', ')
+                    : ord.courseTitle || 'Khóa học';
+                const createdStr = new Date(toMillisSafe(ord.createdAt)).toLocaleString('vi-VN', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  day: '2-digit',
+                  month: '2-digit',
+                });
+                return (
+                  <div
+                    key={ord.id}
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 py-2.5 text-xs"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-foreground">
+                          {ord.userName || ord.userEmail || 'Học viên'}
+                        </span>
+                        <span className="font-mono text-[11px] text-muted-foreground">
+                          #{ord.displayCode || ord.orderCode || ord.id.slice(0, 6)}
+                        </span>
+                        {ord.status === 'pay_later' ? (
+                          <span className="rounded bg-warning/15 px-1.5 py-0.5 text-[10px] font-semibold text-warning">
+                            Trả sau (tiền mặt)
+                          </span>
+                        ) : (
+                          <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                            Chờ thanh toán
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-0.5 truncate text-muted-foreground">
+                        {ord.userEmail} · {courseNames}
+                      </p>
+                    </div>
+                    <div className="flex sm:flex-col items-center sm:items-end justify-between gap-1 shrink-0 tabular-nums">
+                      <span className="font-semibold text-foreground">
+                        {formatPrice(Number(ord.amount || 0))}
+                      </span>
+                      <span className="text-[11px] text-muted-foreground">{createdStr}</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Chart + Transaction List */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
