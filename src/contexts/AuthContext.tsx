@@ -3,6 +3,7 @@ import {
   onAuthStateChanged,
   signInWithPopup,
   signInWithRedirect,
+  getRedirectResult,
   GoogleAuthProvider,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
@@ -184,6 +185,16 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
       }
     }, 7000);
 
+    // Handle any pending OAuth redirect result (e.g. from Cốc Cốc / Safari / mobile WebViews)
+    getRedirectResult(auth).catch((err: any) => {
+      console.warn('Google redirect sign-in error:', err);
+      if (err?.code === 'auth/unauthorized-domain') {
+        toast.error('Tên miền hiện tại chưa được cấp phép đăng nhập Google trong Firebase.');
+      } else if (err?.code && err.code !== 'auth/no-current-user') {
+        toast.error('Đăng nhập Google qua chuyển hướng không hoàn tất. Vui lòng thử lại hoặc cho phép cửa sổ bật lên (Pop-up).');
+      }
+    });
+
     const unsubscribeAuth = onAuthStateChanged(auth, async (firebaseUser) => {
       clearTimeout(authBootTimeout);
 
@@ -265,16 +276,26 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
     } catch (error: any) {
       console.error('Google sign in error:', error);
 
-      // Fallback to redirect if popup was blocked by browser
+      // Fallback to redirect ONLY when authDomain is same-origin (avoids cross-domain cookie loss on Cốc Cốc/Safari)
+      const isSameOriginAuth =
+        typeof window !== 'undefined' &&
+        auth.config?.authDomain === window.location.hostname;
+
       if (error.code === 'auth/popup-blocked') {
-        await signInWithRedirect(auth, provider);
-        return;
+        if (isSameOriginAuth) {
+          await signInWithRedirect(auth, provider);
+          return;
+        }
+        const msg =
+          'Trình duyệt (như Cốc Cốc hoặc Safari) đang chặn cửa sổ đăng nhập Google. Vui lòng bấm biểu tượng chặn Pop-up trên thanh địa chỉ để cho phép rồi thử lại, hoặc đăng nhập bằng Email/Mật khẩu.';
+        toast.error(msg);
+        throw new Error(msg);
       }
 
       let message = `Đăng nhập Google thất bại: ${error.message}`;
 
       if (error.code === 'auth/popup-closed-by-user' || error.code === 'auth/cancelled-popup-request') {
-        message = 'Đăng nhập bị hủy bởi người dùng.';
+        message = 'Cửa sổ đăng nhập Google đã bị đóng trước khi hoàn tất. Nếu dùng Cốc Cốc, hãy thử tắt chặn quảng cáo/pop-up cho trang này rồi bấm lại.';
       } else if (error.code === 'auth/operation-not-allowed') {
         message = 'Phương thức Đăng nhập Google chưa được bật trong Firebase Console (Authentication -> Sign-in method).';
       } else if (error.code === 'auth/unauthorized-domain') {

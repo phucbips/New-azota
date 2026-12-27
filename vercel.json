@@ -20,7 +20,9 @@
     }
   ],
   "rewrites": [
+    { "source": "/__/auth/(.*)", "destination": "https://thpt-chi-linh.firebaseapp.com/__/auth/$1" },
+    { "source": "/__/firebase/init.json", "destination": "https://thpt-chi-linh.firebaseapp.com/__/firebase/init.json" },
     { "source": "/api/webhook/payos", "destination": "/api/payos-webhook" },
-    { "source": "/((?!api/|assets/).*)", "destination": "/index.html" }
+    { "source": "/((?!api/|assets/|__/).*)", "destination": "/index.html" }
   ]
 }

@@ -6,7 +6,7 @@ import { getStorage } from 'firebase/storage';
 
 const firebaseConfig = {
   apiKey: "AIzaSyBLeBmdJ85IhfeJ7sGBHOlSjUmYJ6V_YIY",
-  authDomain: "thpt-chi-linh.firebaseapp.com",
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || "thpt-chi-linh.firebaseapp.com",
   projectId: "thpt-chi-linh",
   storageBucket: "thpt-chi-linh.firebasestorage.app",
   messagingSenderId: "59436766218",
