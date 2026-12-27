@@ -292,6 +292,8 @@ export const FinanceTab: React.FC = () => {
     const payLaterAmount = payLaterOrders.reduce((s, o) => s + Number(o.amount || 0), 0);
     const pendingAmount = pendingOrders.reduce((s, o) => s + Number(o.amount || 0), 0);
     const unpaidTotal = payLaterAmount + pendingAmount;
+    const projectedIncome = totalIncome + unpaidTotal;
+    const projectedNet = projectedIncome - totalExpense;
     const unpaidOrders = [...payLaterOrders, ...pendingOrders].sort(
       (a, b) => toMillisSafe(b.createdAt) - toMillisSafe(a.createdAt)
     );
@@ -302,11 +304,12 @@ export const FinanceTab: React.FC = () => {
       payLaterAmount,
       pendingAmount,
       unpaidTotal,
-      projectedIncome: totalIncome + unpaidTotal,
+      projectedIncome,
+      projectedNet,
       unpaidOrders,
       skippedDuplicatePending,
     };
-  }, [orders, batches, selectedBatchId, timePeriod, totalIncome]);
+  }, [orders, batches, selectedBatchId, timePeriod, totalIncome, totalExpense]);
 
   const formatPrice = (price: number) =>
     new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(price);
@@ -856,8 +859,12 @@ export const FinanceTab: React.FC = () => {
               <ChevronDown className="h-4 w-4 text-muted-foreground shrink-0" />
             )}
           </div>
-          <p className="text-2xl font-semibold text-foreground tabular-nums">
-            {formatPrice(projectedStats.projectedIncome)}
+          <p
+            className={`text-2xl font-semibold tabular-nums ${
+              projectedStats.projectedNet >= 0 ? 'text-foreground' : 'text-destructive'
+            }`}
+          >
+            {formatPrice(projectedStats.projectedNet)}
           </p>
           <div className="mt-2 space-y-0.5 text-[11px] text-muted-foreground tabular-nums">
             <p className="flex items-center justify-between gap-2">
@@ -870,6 +877,12 @@ export const FinanceTab: React.FC = () => {
               <span>Chờ TT ({projectedStats.pendingOrders.length} đơn):</span>
               <span className="font-medium text-foreground/80">
                 +{formatPrice(projectedStats.pendingAmount)}
+              </span>
+            </p>
+            <p className="flex items-center justify-between gap-2 border-t border-border/50 pt-0.5">
+              <span>Đã trừ tổng chi:</span>
+              <span className="font-medium text-destructive">
+                -{formatPrice(totalExpense)}
               </span>
             </p>
           </div>
