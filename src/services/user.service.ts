@@ -37,41 +37,51 @@ class UserService {
     // System action, usually no admin involved unless manual
   }
 
-  // Pre-creates a user document (invitation) without a UID (uses email as ID initially or a random ID)
-  async createInvitation(email: string, role: UserRole, grade: string | null): Promise<void> {
-    const normalizedEmail = email.toLowerCase();
+  // Pre-creates a user document (invitation) without a UID (uses auto ID until real signup migrates it)
+  async createInvitation(
+    email: string,
+    role: UserRole,
+    grade: string | null,
+    displayName?: string
+  ): Promise<User> {
+    const normalizedEmail = email.trim().toLowerCase();
     const existing = await this.findUserByEmail(normalizedEmail);
     if (existing) {
-       throw new Error('User with this email already exists.');
+      throw new Error('User with this email already exists.');
     }
 
     const newDocRef = doc(this.collection); // Auto ID
+    const resolvedName = (displayName || '').trim() || normalizedEmail.split('@')[0];
 
     const userData: Omit<User, 'uid'> = {
-        email: normalizedEmail,
-        displayName: normalizedEmail.split('@')[0],
-        photoURL: `https://ui-avatars.com/api/?name=${normalizedEmail[0]}&background=667eea&color=fff&size=200`,
-        role,
-        grade,
-        sessionId: '',
-        joinedAt: Timestamp.now(),
-        enrolledCourses: [],
+      email: normalizedEmail,
+      displayName: resolvedName,
+      photoURL: `https://ui-avatars.com/api/?name=${encodeURIComponent(resolvedName[0] || 'U')}&background=667eea&color=fff&size=200`,
+      role,
+      grade,
+      sessionId: '',
+      joinedAt: Timestamp.now(),
+      enrolledCourses: [],
     };
 
-    await setDoc(newDocRef, {
-        ...userData,
-        uid: newDocRef.id // Temporary UID until real signup
-    });
+    const createdUser: User = {
+      ...userData,
+      uid: newDocRef.id, // Temporary UID until real signup
+    };
+
+    await setDoc(newDocRef, createdUser);
 
     if (this.currentAdmin) {
-        auditService.logAction(
-            'invite_user',
-            normalizedEmail,
-            this.currentAdmin.uid,
-            this.currentAdmin.email || 'unknown',
-            { role, grade }
-        );
+      auditService.logAction(
+        'invite_user',
+        normalizedEmail,
+        this.currentAdmin.uid,
+        this.currentAdmin.email || 'unknown',
+        { role, grade }
+      );
     }
+
+    return createdUser;
   }
 
   async deleteUser(uid: string): Promise<void> {

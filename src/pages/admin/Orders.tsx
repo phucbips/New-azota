@@ -25,6 +25,7 @@ import {
   Tag,
   RefreshCw,
   QrCode,
+  UserPlus,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Loading } from '../../components/shared/Loading';
@@ -48,6 +49,12 @@ export const AdminOrders: React.FC = () => {
     status: 'pay_later' as OrderStatus,
     voucherCode: '',
   });
+  const [buyerSearch, setBuyerSearch] = useState('');
+  const [courseSearch, setCourseSearch] = useState('');
+  const [isNewBuyerMode, setIsNewBuyerMode] = useState(false);
+  const [newBuyerEmail, setNewBuyerEmail] = useState('');
+  const [newBuyerName, setNewBuyerName] = useState('');
+  const [newBuyerGrade, setNewBuyerGrade] = useState<string>('');
   const [isCreating, setIsCreating] = useState(false);
 
   const [isValidatingVoucher, setIsValidatingVoucher] = useState(false);
@@ -195,15 +202,99 @@ export const AdminOrders: React.FC = () => {
     }
   };
 
+  const selectedExistingUser = useMemo(
+    () => users.find((u) => u.uid === newOrder.userId) || null,
+    [users, newOrder.userId]
+  );
+
+  const filteredBuyers = useMemo(() => {
+    const q = buyerSearch.trim().toLowerCase();
+    if (!q) return users.slice(0, 30);
+    return users
+      .filter(
+        (u) =>
+          (u.email || '').toLowerCase().includes(q) ||
+          (u.displayName || '').toLowerCase().includes(q) ||
+          String(u.grade || '').toLowerCase().includes(q)
+      )
+      .slice(0, 30);
+  }, [users, buyerSearch]);
+
+  const canCreateNewBuyerFromSearch = useMemo(() => {
+    const trimmed = buyerSearch.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) return false;
+    return !users.some((u) => (u.email || '').toLowerCase() === trimmed);
+  }, [buyerSearch, users]);
+
+  const filteredModalCourses = useMemo(() => {
+    const q = courseSearch.trim().toLowerCase();
+    if (!q) return courses;
+    return courses.filter((c) => (c.title || '').toLowerCase().includes(q));
+  }, [courses, courseSearch]);
+
+  const orderPricePreview = useMemo(() => {
+    const selectedCourses = courses.filter((c) => newOrder.courseIds.includes(c.id));
+    const subtotal = selectedCourses.reduce((sum, c) => sum + Number(c.price || 0), 0);
+    let discount = 0;
+    if (validatedVoucher && newOrder.voucherCode === validatedVoucher.code) {
+      if (validatedVoucher.type === 'percent') {
+        discount = Math.floor(subtotal * (validatedVoucher.value / 100));
+        if (validatedVoucher.maxDiscount) {
+          discount = Math.min(discount, validatedVoucher.maxDiscount);
+        }
+      } else {
+        discount = validatedVoucher.value;
+      }
+    }
+    return {
+      subtotal,
+      discount,
+      finalAmount: Math.max(0, subtotal - discount),
+    };
+  }, [courses, newOrder.courseIds, newOrder.voucherCode, validatedVoucher]);
+
+  const resetCreateOrderModal = () => {
+    setNewOrder({ userId: '', courseIds: [], status: 'pay_later', voucherCode: '' });
+    setBuyerSearch('');
+    setCourseSearch('');
+    setIsNewBuyerMode(false);
+    setNewBuyerEmail('');
+    setNewBuyerName('');
+    setNewBuyerGrade('');
+    setValidatedVoucher(null);
+  };
+
   const handleCreateOrder = async () => {
-    if (!newOrder.userId || newOrder.courseIds.length === 0) {
-      toast.error('Vui lòng chọn khách hàng và ít nhất 1 khóa học');
+    if ((!newOrder.userId && !isNewBuyerMode) || newOrder.courseIds.length === 0) {
+      toast.error('Vui lòng chọn khách hàng (hoặc nhập email mới) và ít nhất 1 khóa học');
+      return;
+    }
+
+    const normalizedNewEmail = newBuyerEmail.trim().toLowerCase();
+    if (isNewBuyerMode && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedNewEmail)) {
+      toast.error('Vui lòng nhập địa chỉ email hợp lệ cho khách hàng mới');
       return;
     }
 
     setIsCreating(true);
     try {
-      const selectedUser = users.find((u) => u.uid === newOrder.userId);
+      let selectedUser: UserType | null = null;
+      if (isNewBuyerMode) {
+        const existingByEmail = await userService.findUserByEmail(normalizedNewEmail);
+        if (existingByEmail) {
+          selectedUser = existingByEmail;
+        } else {
+          selectedUser = await userService.createInvitation(
+            normalizedNewEmail,
+            'student',
+            newBuyerGrade || null,
+            newBuyerName.trim() || undefined
+          );
+        }
+      } else {
+        selectedUser = users.find((u) => u.uid === newOrder.userId) || null;
+      }
+
       const selectedCourses = courses.filter((c) => newOrder.courseIds.includes(c.id));
 
       if (!selectedUser) throw new Error('Không tìm thấy người dùng');
@@ -285,10 +376,14 @@ export const AdminOrders: React.FC = () => {
         });
       }
 
-      toast.success('Tạo đơn hàng thành công');
+      toast.success(
+        isNewBuyerMode
+          ? `Đã tạo tài khoản chờ và lên đơn cho ${selectedUser.email}! Khóa học sẽ tự động kích hoạt khi học sinh đăng nhập.`
+          : 'Tạo đơn hàng thành công'
+      );
       setShowCreateModal(false);
       setExpandedId(createdOrderId);
-      setNewOrder({ userId: '', courseIds: [], status: 'pay_later', voucherCode: '' });
+      resetCreateOrderModal();
     } catch (e: any) {
       toast.error(`Lỗi: ${e.message}`);
     } finally {
@@ -867,28 +962,226 @@ export const AdminOrders: React.FC = () => {
                   <label className="block text-sm font-semibold text-foreground mb-2">
                     Người mua
                   </label>
-                  <select
-                    value={newOrder.userId}
-                    onChange={(e) =>
-                      setNewOrder({ ...newOrder, userId: e.target.value })
-                    }
-                    className="w-full p-3 rounded-xl border border-input bg-card text-foreground text-sm"
-                  >
-                    <option value="">-- Chọn khách hàng --</option>
-                    {users.map((u) => (
-                      <option key={u.uid} value={u.uid}>
-                        {u.email} {u.displayName ? `(${u.displayName})` : ''}
-                      </option>
-                    ))}
-                  </select>
+
+                  {isNewBuyerMode ? (
+                    <div className="rounded-xl border border-primary/40 bg-primary/5 p-4 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-xs font-semibold text-primary">
+                          <UserPlus className="w-4 h-4" />
+                          <span>Tạo tài khoản chờ (chưa từng đăng nhập)</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsNewBuyerMode(false);
+                            setNewBuyerEmail('');
+                            setNewBuyerName('');
+                            setNewBuyerGrade('');
+                          }}
+                          className="text-xs font-medium text-muted-foreground hover:text-foreground underline"
+                        >
+                          Chọn tài khoản có sẵn
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="sm:col-span-2">
+                          <label className="block text-xs font-medium text-muted-foreground mb-1">
+                            Email học sinh *
+                          </label>
+                          <input
+                            type="email"
+                            value={newBuyerEmail}
+                            onChange={(e) => setNewBuyerEmail(e.target.value)}
+                            placeholder="hocsinh@gmail.com"
+                            className="w-full px-3 py-2 rounded-lg border border-input bg-background text-base md:text-sm text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/15"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-muted-foreground mb-1">
+                            Họ tên (Tùy chọn)
+                          </label>
+                          <input
+                            type="text"
+                            value={newBuyerName}
+                            onChange={(e) => setNewBuyerName(e.target.value)}
+                            placeholder="VD: Nguyễn Văn A"
+                            className="w-full px-3 py-2 rounded-lg border border-input bg-background text-base md:text-sm text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/15"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-muted-foreground mb-1">
+                            Khối lớp (Tùy chọn)
+                          </label>
+                          <select
+                            value={newBuyerGrade}
+                            onChange={(e) => setNewBuyerGrade(e.target.value)}
+                            className="w-full px-3 py-2 rounded-lg border border-input bg-background text-base md:text-sm text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/15"
+                          >
+                            <option value="">Chưa chọn</option>
+                            <option value="10">Khối 10</option>
+                            <option value="11">Khối 11</option>
+                            <option value="12">Khối 12</option>
+                          </select>
+                        </div>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground">
+                        Khi học sinh đăng nhập lần đầu bằng đúng email này, hệ thống sẽ tự động gộp hồ sơ và mở khóa học đã cấp.
+                      </p>
+                    </div>
+                  ) : selectedExistingUser ? (
+                    <div className="flex items-center justify-between gap-3 rounded-xl border border-primary/40 bg-primary/5 px-4 py-3">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm font-semibold text-foreground truncate">
+                            {selectedExistingUser.displayName || selectedExistingUser.email}
+                          </span>
+                          {selectedExistingUser.grade && (
+                            <span className="rounded bg-background px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground border border-border">
+                              Khối {selectedExistingUser.grade}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-muted-foreground truncate">
+                          {selectedExistingUser.email}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setNewOrder({ ...newOrder, userId: '' })}
+                        className="shrink-0 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-semibold text-foreground hover:bg-muted transition-colors"
+                      >
+                        Đổi người mua
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <div className="relative">
+                        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                        <input
+                          type="search"
+                          aria-label="Tìm người mua theo tên, email hoặc nhập email mới"
+                          value={buyerSearch}
+                          onChange={(e) => setBuyerSearch(e.target.value)}
+                          placeholder="Tìm theo tên, email, khối lớp — hoặc nhập email mới chưa đăng nhập..."
+                          className="w-full rounded-xl border border-input bg-background pl-9 pr-3 py-2.5 text-base md:text-sm text-foreground placeholder:text-muted-foreground/70 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/15"
+                        />
+                      </div>
+
+                      <div className="rounded-xl border border-input bg-background overflow-hidden">
+                        {canCreateNewBuyerFromSearch && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsNewBuyerMode(true);
+                              setNewBuyerEmail(buyerSearch.trim().toLowerCase());
+                              setNewBuyerName('');
+                              setNewBuyerGrade('');
+                            }}
+                            className="flex w-full items-center justify-between gap-2 border-b border-border bg-primary/5 px-3.5 py-2.5 text-left text-xs font-semibold text-primary hover:bg-primary/10 transition-colors"
+                          >
+                            <span className="flex items-center gap-2 truncate">
+                              <UserPlus className="h-4 w-4 shrink-0" />
+                              Tạo tài khoản chờ & lên đơn cho: {buyerSearch.trim().toLowerCase()}
+                            </span>
+                            <span className="shrink-0 rounded bg-primary/15 px-1.5 py-0.5 text-[10px]">
+                              Email mới
+                            </span>
+                          </button>
+                        )}
+
+                        <div className="max-h-48 overflow-y-auto divide-y divide-border/60">
+                          {filteredBuyers.length > 0 ? (
+                            filteredBuyers.map((u) => (
+                              <button
+                                key={u.uid}
+                                type="button"
+                                onClick={() => {
+                                  setNewOrder({ ...newOrder, userId: u.uid });
+                                  setBuyerSearch('');
+                                }}
+                                className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left hover:bg-muted/60 transition-colors"
+                              >
+                                <div className="min-w-0">
+                                  <p className="truncate text-sm font-medium text-foreground">
+                                    {u.displayName || u.email}
+                                  </p>
+                                  <p className="truncate text-xs text-muted-foreground">
+                                    {u.email}
+                                  </p>
+                                </div>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  {u.grade && (
+                                    <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                                      K{u.grade}
+                                    </span>
+                                  )}
+                                  {u.enrolledCourses && u.enrolledCourses.length > 0 && (
+                                    <span className="rounded bg-success/10 px-1.5 py-0.5 text-[11px] font-medium text-success">
+                                      {u.enrolledCourses.length} khóa
+                                    </span>
+                                  )}
+                                </div>
+                              </button>
+                            ))
+                          ) : (
+                            <div className="px-4 py-5 text-center text-xs text-muted-foreground">
+                              Không tìm thấy tài khoản nào khớp &quot;{buyerSearch}&quot;.
+                              <div className="mt-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setIsNewBuyerMode(true);
+                                    setNewBuyerEmail(
+                                      buyerSearch.includes('@') ? buyerSearch.trim().toLowerCase() : ''
+                                    );
+                                  }}
+                                  className="inline-flex items-center gap-1.5 rounded-lg bg-primary/10 px-3 py-1.5 text-xs font-semibold text-primary hover:bg-primary/15 transition-colors"
+                                >
+                                  <UserPlus className="h-3.5 w-3.5" />
+                                  Tạo đơn cho email chưa đăng nhập
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {!canCreateNewBuyerFromSearch && (
+                        <button
+                          type="button"
+                          onClick={() => setIsNewBuyerMode(true)}
+                          className="inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline"
+                        >
+                          <UserPlus className="h-3.5 w-3.5" />
+                          Khách chưa từng đăng nhập? Nhập email mới để tạo tài khoản chờ
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <div>
-                  <label className="block text-sm font-semibold text-foreground mb-2">
-                    Khóa học
-                  </label>
-                  <div className="space-y-2 border border-input rounded-xl p-4 max-h-60 overflow-y-auto">
-                    {courses.map((c) => (
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <label className="block text-sm font-semibold text-foreground">
+                      Khóa học ({newOrder.courseIds.length} đã chọn)
+                    </label>
+                    {courses.length > 4 && (
+                      <div className="relative w-52">
+                        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                        <input
+                          type="search"
+                          aria-label="Lọc khóa học"
+                          value={courseSearch}
+                          onChange={(e) => setCourseSearch(e.target.value)}
+                          placeholder="Lọc tên khóa học..."
+                          className="w-full rounded-lg border border-input bg-background pl-8 pr-2.5 py-1 text-base md:text-xs text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/15"
+                        />
+                      </div>
+                    )}
+                  </div>
+                  <div className="space-y-1.5 border border-input rounded-xl p-3 max-h-56 overflow-y-auto">
+                    {filteredModalCourses.map((c) => (
                       <label
                         key={c.id}
                         className="flex items-center gap-3 p-2 hover:bg-muted rounded-lg cursor-pointer transition-colors"
@@ -904,11 +1197,11 @@ export const AdminOrders: React.FC = () => {
                           }}
                           className="w-4 h-4 text-primary rounded border-input"
                         />
-                        <div className="flex-1">
-                          <p className="font-medium text-foreground text-sm">
+                        <div className="flex-1 min-w-0">
+                          <p className="font-medium text-foreground text-sm truncate">
                             {c.title}
                           </p>
-                          <p className="text-xs text-primary">
+                          <p className="text-xs text-primary tabular-nums">
                             {new Intl.NumberFormat('vi-VN', {
                               style: 'currency',
                               currency: 'VND',
@@ -917,6 +1210,11 @@ export const AdminOrders: React.FC = () => {
                         </div>
                       </label>
                     ))}
+                    {filteredModalCourses.length === 0 && (
+                      <p className="py-4 text-center text-xs text-muted-foreground">
+                        Không có khóa học nào khớp tìm kiếm.
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -995,20 +1293,46 @@ export const AdminOrders: React.FC = () => {
                 </div>
               </div>
 
-              <div className="p-6 border-t border-border bg-muted/30 flex justify-end gap-3">
-                <button
-                  onClick={() => setShowCreateModal(false)}
-                  className="px-5 py-2.5 rounded-lg text-sm font-semibold text-muted-foreground hover:bg-muted transition-colors"
-                >
-                  Hủy
-                </button>
-                <button
-                  onClick={handleCreateOrder}
-                  disabled={isCreating}
-                  className="px-5 py-2.5 rounded-lg text-sm font-semibold bg-primary text-primary-foreground hover:bg-primary/90 transition-colors disabled:opacity-50"
-                >
-                  {isCreating ? 'Đang tạo...' : 'Tạo đơn hàng'}
-                </button>
+              <div className="p-5 sm:p-6 border-t border-border bg-muted/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="text-xs tabular-nums">
+                  <span className="text-muted-foreground">Tạm tính: </span>
+                  <span className="text-base font-semibold text-foreground">
+                    {new Intl.NumberFormat('vi-VN', {
+                      style: 'currency',
+                      currency: 'VND',
+                    }).format(orderPricePreview.finalAmount)}
+                  </span>
+                  {orderPricePreview.discount > 0 && (
+                    <span className="ml-2 text-success font-medium">
+                      (-
+                      {new Intl.NumberFormat('vi-VN', {
+                        style: 'currency',
+                        currency: 'VND',
+                      }).format(orderPricePreview.discount)}
+                      )
+                    </span>
+                  )}
+                </div>
+                <div className="flex justify-end gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowCreateModal(false);
+                      resetCreateOrderModal();
+                    }}
+                    className="px-5 py-2.5 rounded-lg text-sm font-semibold text-muted-foreground hover:bg-muted transition-colors"
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCreateOrder}
+                    disabled={isCreating}
+                    className="px-5 py-2.5 rounded-lg text-sm font-semibold bg-primary text-primary-foreground hover:bg-primary/90 transition-colors disabled:opacity-50"
+                  >
+                    {isCreating ? 'Đang tạo...' : 'Tạo đơn hàng'}
+                  </button>
+                </div>
               </div>
             </motion.div>
           </motion.div>
