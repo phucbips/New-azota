@@ -984,49 +984,20 @@ export const AdminOrders: React.FC = () => {
                         </button>
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div className="sm:col-span-2">
-                          <label className="block text-xs font-medium text-muted-foreground mb-1">
-                            Email học sinh *
-                          </label>
-                          <input
-                            type="email"
-                            value={newBuyerEmail}
-                            onChange={(e) => setNewBuyerEmail(e.target.value)}
-                            placeholder="hocsinh@gmail.com"
-                            className="w-full px-3 py-2 rounded-lg border border-input bg-background text-base md:text-sm text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/15"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-medium text-muted-foreground mb-1">
-                            Họ tên (Tùy chọn)
-                          </label>
-                          <input
-                            type="text"
-                            value={newBuyerName}
-                            onChange={(e) => setNewBuyerName(e.target.value)}
-                            placeholder="VD: Nguyễn Văn A"
-                            className="w-full px-3 py-2 rounded-lg border border-input bg-background text-base md:text-sm text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/15"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-medium text-muted-foreground mb-1">
-                            Khối lớp (Tùy chọn)
-                          </label>
-                          <select
-                            value={newBuyerGrade}
-                            onChange={(e) => setNewBuyerGrade(e.target.value)}
-                            className="w-full px-3 py-2 rounded-lg border border-input bg-background text-base md:text-sm text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/15"
-                          >
-                            <option value="">Chưa chọn</option>
-                            <option value="10">Khối 10</option>
-                            <option value="11">Khối 11</option>
-                            <option value="12">Khối 12</option>
-                          </select>
-                        </div>
+                      <div>
+                        <label className="block text-xs font-medium text-muted-foreground mb-1">
+                          Email học sinh *
+                        </label>
+                        <input
+                          type="email"
+                          value={newBuyerEmail}
+                          onChange={(e) => setNewBuyerEmail(e.target.value)}
+                          placeholder="hocsinh@gmail.com"
+                          className="w-full px-3 py-2 rounded-lg border border-input bg-background text-base md:text-sm text-foreground focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/15"
+                        />
                       </div>
                       <p className="text-[11px] text-muted-foreground">
-                        Khi học sinh đăng nhập lần đầu bằng đúng email này, hệ thống sẽ tự động gộp hồ sơ và mở khóa học đã cấp.
+                        Chỉ cần đúng Gmail. Khi học sinh đăng nhập lần đầu bằng Gmail này, hệ thống tự động gộp khóa học và đơn hàng vào tài khoản thật (không tạo tài khoản trùng).
                       </p>
                     </div>
                   ) : selectedExistingUser ? (

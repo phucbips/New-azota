@@ -94,6 +94,20 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
       const currentDevice = detectDevice();
 
       try {
+        // Server-side invitation claim: safely merges any pre-created email doc (and its enrolledCourses/orders)
+        // into firebaseUser.uid using Firebase Admin SDK so Firestore client rules never block course migration.
+        if (userEmail) {
+          try {
+            const idToken = await firebaseUser.getIdToken();
+            await fetch('/api/claim-invitation', {
+              method: 'POST',
+              headers: { Authorization: `Bearer ${idToken}` },
+            });
+          } catch {
+            // Non-fatal in local dev without Vercel API routes
+          }
+        }
+
         let existingUser = await userService.getUser(firebaseUser.uid);
 
         if (!existingUser && userEmail) {
