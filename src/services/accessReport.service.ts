@@ -290,9 +290,12 @@ export function mergeSamePhysicalDevices(devices: AccessDeviceEntry[]): AccessDe
       // 3. Same OS + type currently on the exact same IP (e.g. Facebook WebView + Safari, Chrome + Edge)
       if (dev.lastIp && existing.lastIp && dev.lastIp === existing.lastIp) return true;
 
-      // 4. One-time merge for ANY pre-fix truncated GPU summary (Intel(R, Adreno (TM, Radeon (TM, NVIDIA(R, or unclosed '(')
+      // 4. Identical hardwareSummary + at least 1 overlapping IP (e.g. iOS hash changed once after formula update)
       const sA = existing.hardwareSummary || '';
       const sB = dev.hardwareSummary || '';
+      if (sA && sB && sA === sB && hasOverlappingIp) return true;
+
+      // 5. One-time merge for ANY pre-fix truncated GPU summary (Intel(R, Adreno (TM, Radeon (TM, NVIDIA(R, or unclosed '(')
       const hasTruncatedGpu = (s: string) => /\((?:R|TM)\b/i.test(s) || (s.includes('(') && !s.includes(')'));
       if ((hasTruncatedGpu(sA) || hasTruncatedGpu(sB)) && sA && sB) {
         const prefixA = sA.split(' · ').slice(0, 2).join(' · ');
