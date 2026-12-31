@@ -539,6 +539,24 @@ class AccessReportService {
     }
   }
 
+  async removeDeviceFromReport(uid: string, deviceId: string): Promise<void> {
+    const currentUser = auth.currentUser;
+    if (!currentUser) throw new Error('Chưa đăng nhập');
+    const idToken = await currentUser.getIdToken();
+    const res = await fetch('/api/track-access', {
+      method: 'DELETE',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({ uid, deviceId }),
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error || 'Không thể xóa thiết bị khỏi báo cáo');
+    }
+  }
+
   subscribeToAccessReports(
     callback: (reports: UserAccessReport[]) => void,
     onError?: (error: Error) => void

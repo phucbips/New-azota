@@ -13,7 +13,9 @@ import {
   Clock,
   Info,
   Cpu,
+  Trash2,
 } from 'lucide-react';
+import { toast } from 'sonner';
 import {
   accessReportService,
   evaluateAccountRisk,
@@ -84,6 +86,21 @@ export const AccessReportsTab: React.FC = () => {
   const [riskFilter, setRiskFilter] = useState<'all' | RiskLevel>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedUid, setExpandedUid] = useState<string | null>(null);
+  const [deletingKey, setDeletingKey] = useState<string | null>(null);
+
+  const handleRemoveDevice = async (uid: string, deviceId: string, label: string) => {
+    if (!window.confirm(`Xóa thiết bị "${label}" khỏi báo cáo IP của tài khoản này?`)) return;
+    const key = `${uid}:${deviceId}`;
+    setDeletingKey(key);
+    try {
+      await accessReportService.removeDeviceFromReport(uid, deviceId);
+      toast.success('Đã xóa thiết bị khỏi báo cáo');
+    } catch (err: any) {
+      toast.error(err?.message || 'Không thể xóa thiết bị');
+    } finally {
+      setDeletingKey(null);
+    }
+  };
 
   useEffect(() => {
     const unsub = accessReportService.subscribeToAccessReports(
@@ -457,9 +474,27 @@ export const AccessReportsTab: React.FC = () => {
                                         : ''}
                                     </p>
                                   </div>
-                                  <div className="shrink-0 text-right text-muted-foreground tabular-nums">
-                                    <p className="font-medium text-foreground">{dev.hitCount} lượt</p>
-                                    <p>{formatDateTime(dev.lastSeenAt)}</p>
+                                  <div className="shrink-0 flex flex-col items-end gap-1.5 text-right text-muted-foreground tabular-nums">
+                                    <div>
+                                      <p className="font-medium text-foreground">{dev.hitCount} lượt</p>
+                                      <p>{formatDateTime(dev.lastSeenAt)}</p>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      disabled={deletingKey === `${report.uid}:${dev.deviceId}`}
+                                      onClick={() =>
+                                        handleRemoveDevice(
+                                          report.uid,
+                                          dev.deviceId,
+                                          `${codeLabel} ${resolvedModel || dev.deviceLabel}`
+                                        )
+                                      }
+                                      title="Xóa thiết bị này khỏi báo cáo (VD: máy Admin đăng nhập hỗ trợ)"
+                                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-destructive/10 hover:text-destructive transition-colors disabled:opacity-50"
+                                    >
+                                      <Trash2 className="h-3 w-3" />
+                                      <span>Xóa</span>
+                                    </button>
                                   </div>
                                 </div>
                               );

@@ -93,8 +93,10 @@ function decodeHeaderValue(raw: string | string[] | undefined): string | undefin
   }
 }
 
+const SUPER_ADMIN_EMAILS = ['thanhphucn06@gmail.com', 'thanhphucn4u@gmail.com'];
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
-  if (req.method !== 'POST') {
+  if (req.method !== 'POST' && req.method !== 'DELETE') {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
@@ -118,6 +120,80 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     decodedToken = await admin.auth().verifyIdToken(idToken);
   } catch {
     return res.status(401).json({ error: 'Unauthorized' });
+  }
+
+  const db = admin.firestore();
+
+  // Admin-only DELETE: remove a specific device (e.g. Admin's own test PC) and its exclusive IP entries from a student's report
+  if (req.method === 'DELETE') {
+    const callerEmail = (decodedToken.email || '').toLowerCase();
+    let isCallerAdmin = SUPER_ADMIN_EMAILS.includes(callerEmail);
+    if (!isCallerAdmin) {
+      const callerSnap = await db.collection('users').doc(decodedToken.uid).get();
+      if (callerSnap.exists && callerSnap.data()?.role === 'admin') {
+        isCallerAdmin = true;
+      }
+    }
+    if (!isCallerAdmin) {
+      return res.status(403).json({ error: 'Admin permission required' });
+    }
+
+    const body = typeof req.body === 'object' && req.body !== null ? req.body : {};
+    const targetUid = typeof body.uid === 'string' ? body.uid.trim() : '';
+    const targetDeviceIds: string[] = Array.isArray(body.deviceIds)
+      ? body.deviceIds.filter((x: unknown): x is string => typeof x === 'string' && x.trim().length > 0)
+      : typeof body.deviceId === 'string' && body.deviceId.trim()
+        ? [body.deviceId.trim()]
+        : [];
+
+    if (!targetUid || targetDeviceIds.length === 0) {
+      return res.status(400).json({ error: 'Missing uid or deviceId' });
+    }
+
+    const removeSet = new Set(targetDeviceIds);
+    const targetRef = db.collection('user_access_reports').doc(targetUid);
+
+    try {
+      await db.runTransaction(async (tx) => {
+        const snap = await tx.get(targetRef);
+        if (!snap.exists) return;
+        const data = snap.data() || {};
+        const prevDevices: AccessDeviceEntry[] = Array.isArray(data.recentDevices)
+          ? data.recentDevices
+          : [];
+        const prevIps: AccessIpEntry[] = Array.isArray(data.recentIps) ? data.recentIps : [];
+
+        const nextDevices = prevDevices.filter((d) => !removeSet.has(d.deviceId));
+        const remainingIpsOnOtherDevices = new Set<string>();
+        nextDevices.forEach((d) => {
+          if (d.lastIp) remainingIpsOnOtherDevices.add(d.lastIp);
+          if (Array.isArray(d.ipsSeen)) d.ipsSeen.forEach((ip) => remainingIpsOnOtherDevices.add(ip));
+        });
+
+        const nextIps = prevIps.filter(
+          (entry) => !removeSet.has(entry.deviceId) || remainingIpsOnOtherDevices.has(entry.ip)
+        );
+
+        const latestDev = nextDevices[0];
+        const latestIp = nextIps[0];
+
+        tx.update(targetRef, {
+          recentDevices: nextDevices,
+          recentIps: nextIps,
+          lastDeviceId: latestDev?.deviceId || '',
+          lastHardwareCode: latestDev?.hardwareCode || '',
+          lastDeviceLabel: latestDev?.deviceLabel || '',
+          lastIp: latestIp?.ip || latestDev?.lastIp || '',
+          lastCity: latestIp?.city || latestDev?.lastCity || '',
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+      });
+
+      return res.status(200).json({ ok: true });
+    } catch (err) {
+      console.error('Error removing device from access report:', err);
+      return res.status(500).json({ error: 'Failed to remove device' });
+    }
   }
 
   const uid = decodedToken.uid;
@@ -167,7 +243,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const deviceLabel = `${osName} · ${browserName} (${deviceType})`;
 
   const now = Date.now();
-  const db = admin.firestore();
   const reportRef = db.collection('user_access_reports').doc(uid);
   const userRef = db.collection('users').doc(uid);
 
